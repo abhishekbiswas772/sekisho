@@ -22,3 +22,4 @@ sekisho-core = { path = "crates/sekisho-core" }
 sekisho-guard = { path = "crates/sekisho-guard" }
 sekisho-skills = { path = "crates/sekisho-skills" }
 sekisho-p2x = { path = "crates/sekisho-p2x" }
+sekisho-p2x-js = { path = "crates/sekisho-p2x-js" }

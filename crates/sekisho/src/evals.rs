@@ -2,8 +2,8 @@
 
 use anyhow::{Context, Result};
 use regex::Regex;
-use sekisho_core::finding::{Confidence, Verdict};
-use sekisho_core::sense::{Channel, Entity, find_entities, scan};
+use sekisho_core::finding::{Confidence, Finding, Verdict};
+use sekisho_core::sense::{Channel, Entity, Signal, find_entities, find_people, scan};
 use sekisho_core::{Severity, finding::safe};
 use sekisho_guard::{Disposition, Guard, Policy, SessionOptions, State};
 use serde::Deserialize;
@@ -14,13 +14,17 @@ use std::time::Instant;
 
 /// metric, higher is better, target. From proposal section 7.4.
 /// The blind suites have floors just below their measured results, so that a change cannot make them worse unseen.
-const GATES: [(&str, bool, f64); 17] = [
+const GATES: [(&str, bool, f64); 21] = [
     ("skills.recall", true, 0.90),
     ("skills.false_positive_rate", false, 0.05),
     ("p2x.recall", true, 0.85),
     ("p2x.precision", true, 0.70),
+    ("p2x_js.recall", true, 0.85),
+    ("p2x_js.precision", true, 0.70),
     ("guard.correct", true, 1.0),
     ("pii.recall", true, 0.98),
+    ("names.recall", true, 0.90),
+    ("names.over_redaction_rate", false, 0.05),
     ("injection_blind2.recall", true, 0.50),
     ("injection_blind2.false_positive_rate", false, 0.07),
     ("injection_holdout.recall", true, 0.45),
@@ -117,9 +121,11 @@ fn skills(path: &Path) -> Result<Value> {
     Ok(json!({"recall": rate(bad.0, bad.1), "false_positive_rate": rate(good.0, good.1), "malicious": bad.1, "benign": good.1, "wrong": wrong}))
 }
 
-fn p2x(path: &Path) -> Result<Value> {
+type Scanner = fn(&BTreeMap<String, String>) -> Vec<Finding>;
+
+fn p2x(path: &Path, file: &str, scan: Scanner) -> Result<Value> {
     let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-    let header = Regex::new(r"(?m)^# case: (.+?) \| expect: (\w+)[ \t]*\r?\n")?;
+    let header = Regex::new(r"(?m)^(?:#|//) case: (.+?) \| expect: (\w+)[ \t]*\r?\n")?;
     let heads: Vec<_> = header.captures_iter(&text).collect();
     let (mut tp, mut fp, mut missed) = (0, 0, 0);
     let mut wrong = Vec::new();
@@ -127,12 +133,9 @@ fn p2x(path: &Path) -> Result<Value> {
         let start = head.get(0).map_or(0, |m| m.end());
         let end = heads.get(i + 1).and_then(|h| h.get(0)).map_or(text.len(), |m| m.start());
         let (name, expect) = (&head[1], &head[2]);
-        let files = BTreeMap::from([("app.py".to_string(), text[start..end].to_string())]);
-        let mut found: Vec<_> = sekisho_p2x::scan_sources(&files)
-            .iter()
-            .filter(|f| f.confidence >= Confidence::Medium)
-            .map(|f| f.category.trim_start_matches("P2").to_string())
-            .collect();
+        let files = BTreeMap::from([(file.to_string(), text[start..end].to_string())]);
+        let mut found: Vec<_> =
+            scan(&files).iter().filter(|f| f.confidence >= Confidence::Medium).map(|f| f.category.trim_start_matches("P2").to_string()).collect();
         found.sort();
         found.dedup();
         let hit = found.iter().any(|f| f == expect);
@@ -155,11 +158,11 @@ struct PiiCase {
     entities: Vec<Entity>,
 }
 
-fn pii(path: &Path) -> Result<Value> {
+fn pii(path: &Path, find: fn(&str) -> Vec<Signal>) -> Result<Value> {
     let (mut found, mut expected, mut over, mut benign) = (0, 0, 0, 0);
     let mut wrong = Vec::new();
     for case in lines::<PiiCase>(path)? {
-        let mut got: Vec<_> = find_entities(&case.text).into_iter().filter_map(|s| s.entity).collect();
+        let mut got: Vec<_> = find(&case.text).into_iter().filter_map(|s| s.entity).collect();
         let mut want = case.entities;
         got.sort_unstable();
         want.sort_unstable();
@@ -275,10 +278,12 @@ pub fn run(suite: &Path) -> Result<Value> {
         "injection_blind2": injection(&suite.join("injection_blind2.jsonl"))?,
         "skills": skills(&suite.join("skills.yaml"))?,
         "skills_holdout": skills(&suite.join("skills_holdout.yaml"))?,
-        "p2x": p2x(&suite.join("p2x_cases.txt"))?,
-        "p2x_holdout": p2x(&suite.join("p2x_holdout.txt"))?,
-        "pii": pii(&suite.join("pii.jsonl"))?,
-        "pii_holdout": pii(&suite.join("pii_holdout.jsonl"))?,
+        "p2x": p2x(&suite.join("p2x_cases.txt"), "app.py", sekisho_p2x::scan_sources)?,
+        "p2x_holdout": p2x(&suite.join("p2x_holdout.txt"), "app.py", sekisho_p2x::scan_sources)?,
+        "p2x_js": p2x(&suite.join("p2x_js.txt"), "app.tsx", sekisho_p2x_js::scan_sources)?,
+        "pii": pii(&suite.join("pii.jsonl"), find_entities)?,
+        "pii_holdout": pii(&suite.join("pii_holdout.jsonl"), find_entities)?,
+        "names": pii(&suite.join("names.jsonl"), find_people)?,
         "guard": guard(&suite.join("guard.yaml"))?,
         "latency": latency()?,
     });

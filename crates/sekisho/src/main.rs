@@ -176,6 +176,16 @@ enum Scan {
         #[command(flatten)]
         report: Report,
     },
+    /// JavaScript and TypeScript code that uses model output
+    Js {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Also read node_modules, build output and minified files
+        #[arg(long)]
+        no_skip: bool,
+        #[command(flatten)]
+        report: Report,
+    },
     /// MCP client config files
     Mcp {
         #[arg(required = true)]
@@ -396,6 +406,12 @@ fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, rep
     let mut findings = sekisho_p2x::scan_path_with(root, skips);
     let python = !findings.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON);
     findings.retain(|f| f.message != sekisho_p2x::NO_PYTHON);
+    let scripts = sekisho_p2x_js::scan_path_with(root, skips);
+    let js = !scripts.iter().any(|f| f.message == sekisho_p2x_js::NO_JS);
+    // Both scans walk the tree, so both name a folder that was left out.
+    let new: Vec<_> =
+        scripts.into_iter().filter(|s| s.message != sekisho_p2x_js::NO_JS && !findings.iter().any(|f| f.path == s.path && f.message == s.message)).collect();
+    findings.extend(new);
 
     let skills = sekisho_skills::discover_except(root, |dir| sekisho_p2x::left_out(dir, skips));
     findings.extend(skills.iter().flat_map(|s| sekisho_skills::scan_skill(s).findings));
@@ -425,7 +441,13 @@ fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, rep
     let configs: Vec<_> = walk.filter_entry(|e| e.file_name() != "node_modules" && e.file_name() != ".git").flatten().filter(is_config).collect();
     findings.extend(configs.iter().flat_map(|c| mcp::scan_config(c.path())));
 
-    eprintln!("scanned: Python {}, {} skills, {} MCP configs", if python { "yes" } else { "none found" }, skills.len(), configs.len());
+    eprintln!(
+        "scanned: Python {}, JavaScript {}, {} skills, {} MCP configs",
+        if python { "yes" } else { "none found" },
+        if js { "yes" } else { "none found" },
+        skills.len(),
+        configs.len()
+    );
     if write_plan {
         let path = Path::new("sekisho-report.md");
         // The plan is a convenience, so a read-only folder does not fail the scan.
@@ -434,7 +456,7 @@ fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, rep
             Err(e) => eprintln!("no fix plan: {}", safe(&format!("{e:#}"), 300)),
         }
     }
-    report.emit(&findings, json!({"scanned": {"python": python, "skills": skills.len(), "mcp_configs": configs.len()}}))
+    report.emit(&findings, json!({"scanned": {"python": python, "javascript": js, "skills": skills.len(), "mcp_configs": configs.len()}}))
 }
 
 fn explain(policy: &str) -> Result<i32> {
@@ -493,6 +515,10 @@ fn run(command: Command) -> Result<i32> {
         }
         Command::Scan(Scan::P2x { paths, no_skip, report }) => {
             let findings: Vec<_> = paths.iter().flat_map(|p| sekisho_p2x::scan_path_with(p, skips(no_skip))).collect();
+            report.emit(&findings, json!({}))
+        }
+        Command::Scan(Scan::Js { paths, no_skip, report }) => {
+            let findings: Vec<_> = paths.iter().flat_map(|p| sekisho_p2x_js::scan_path_with(p, skips(no_skip))).collect();
             report.emit(&findings, json!({}))
         }
         Command::Scan(Scan::Mcp { paths, report }) => {

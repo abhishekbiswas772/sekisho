@@ -1,4 +1,4 @@
-//! Which files of a tree are Python that has to be read, and which directories may be left out.
+//! Which files of a tree are source code that has to be read, and which directories may be left out.
 
 use crate::{MAX_FILE, MAX_TOTAL, NO_PYTHON, RULE, incomplete};
 use regex::Regex;
@@ -24,7 +24,7 @@ pub enum Skips {
 }
 
 /// A directory the walk did not enter: left out as generated, or a symlink to a directory inside the tree.
-struct Unwalked {
+pub struct Unwalked {
     dir: PathBuf,
     /// Files already read from here, so that symlink cycles end.
     read: HashSet<PathBuf>,
@@ -37,7 +37,21 @@ pub struct Files {
     total: usize,
 }
 
-pub fn collect(root: &Path, skips: Skips) -> Files {
+/// How to tell the files of one language.
+pub struct Lang {
+    pub wanted: fn(&Path) -> std::io::Result<bool>,
+    /// Why a file holds code that cannot be read, if it does.
+    pub unreadable: fn(&Path) -> Option<&'static str>,
+    /// Why a file is generated and may be left out, if it is.
+    pub generated: fn(&Path, Skips) -> Option<&'static str>,
+    pub left_out: fn(&Path, Skips) -> bool,
+    /// Message when there is no file at all.
+    pub nothing: &'static str,
+}
+
+pub const PYTHON: Lang = Lang { wanted: is_python, unreadable: unreadable_kind, generated: |_, _| None, left_out, nothing: NO_PYTHON };
+
+pub fn collect(root: &Path, skips: Skips, lang: &Lang) -> (Files, Vec<Unwalked>) {
     let mut files = Files { canonical: root.canonicalize().ok(), sources: BTreeMap::new(), findings: Vec::new(), total: 0 };
     let mut unwalked = Vec::new();
     let mut seen = false;
@@ -53,7 +67,7 @@ pub fn collect(root: &Path, skips: Skips) -> Files {
         };
         let (path, single) = (entry.path(), entry.depth() == 0);
         if !single && path.is_dir() {
-            if left_out(path, skips) {
+            if (lang.left_out)(path, skips) {
                 let why = "directory of installed or generated files, not analysed";
                 files.findings.push(Finding::new(RULE, "skipped", Severity::Info, path.display().to_string(), 0, why));
                 if entry.file_type().is_dir() {
@@ -74,13 +88,16 @@ pub fn collect(root: &Path, skips: Skips) -> Files {
         if entry.file_type().is_dir() {
             continue;
         }
-        if let Some(why) = unreadable_kind(path) {
+        if let Some(why) = (lang.unreadable)(path) {
             files.gap(path, why);
             seen = true;
             continue;
         }
-        match if single { Ok(true) } else { is_python(path) } {
+        match if single { Ok(true) } else { (lang.wanted)(path) } {
             Ok(false) => continue,
+            Ok(true) if !single && let Some(why) = (lang.generated)(path, skips) => {
+                files.findings.push(Finding::new(RULE, "skipped", Severity::Info, path.display().to_string(), 0, why));
+            }
             Ok(true) if single || !entry.path_is_symlink() || files.inside(path) => files.read(path),
             Ok(true) => files.gap(path, "symlink out of the scanned tree, not followed"),
             Err(e) => files.gap(path, format!("not analysed: {e}")),
@@ -88,22 +105,21 @@ pub fn collect(root: &Path, skips: Skips) -> Files {
         seen = true;
     }
     if !seen {
-        files.gap(root, NO_PYTHON);
+        files.gap(root, lang.nothing);
     }
-    files.follow(unwalked);
-    files
+    (files, unwalked)
 }
 
 impl Files {
-    fn gap(&mut self, path: &Path, why: impl Into<String>) {
+    pub fn gap(&mut self, path: &Path, why: impl Into<String>) {
         self.findings.push(incomplete(&path.display().to_string(), 0, why));
     }
 
-    fn inside(&self, path: &Path) -> bool {
+    pub fn inside(&self, path: &Path) -> bool {
         path.canonicalize().is_ok_and(|t| self.canonical.as_ref().is_some_and(|root| t.starts_with(root)))
     }
 
-    fn read(&mut self, path: &Path) {
+    pub fn read(&mut self, path: &Path) {
         let shown = path.display().to_string();
         let size = match std::fs::metadata(path) {
             Ok(m) if m.is_file() => m.len(),
@@ -146,7 +162,7 @@ impl Files {
     }
 
     /// Reads the files of unwalked directories that read files name, whether in an import, a string or a path.
-    fn follow(&mut self, mut unwalked: Vec<Unwalked>) {
+    pub fn follow(&mut self, mut unwalked: Vec<Unwalked>) {
         if unwalked.is_empty() {
             return;
         }
@@ -233,7 +249,7 @@ pub fn left_out(dir: &Path, skips: Skips) -> bool {
     generated && !list().iter().any(|n| suffix(Path::new(n), &["py", "pyw"]))
 }
 
-fn suffix(path: &Path, any: &[&str]) -> bool {
+pub fn suffix(path: &Path, any: &[&str]) -> bool {
     path.extension().is_some_and(|e| any.iter().any(|a| e.eq_ignore_ascii_case(a)))
 }
 
@@ -250,7 +266,7 @@ fn is_python(path: &Path) -> std::io::Result<bool> {
     Ok(line.starts_with("#!") && ["python", "pypy", "uv run"].iter().any(|p| line.contains(p)))
 }
 
-fn head(path: &Path, bytes: u64) -> std::io::Result<Vec<u8>> {
+pub fn head(path: &Path, bytes: u64) -> std::io::Result<Vec<u8>> {
     let mut start = Vec::new();
     std::fs::File::open(path)?.take(bytes).read_to_end(&mut start)?;
     Ok(start)
