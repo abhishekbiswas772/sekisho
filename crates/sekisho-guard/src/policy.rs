@@ -2,6 +2,7 @@
 //!
 //! Combination is tighten-only: every check may raise the disposition, none may lower it.
 
+use crate::limits::{Budget, Limits};
 use crate::sinks::{self, CommandRules, SinkViolation, SqlDialect};
 use crate::value::{long_numbers, map_values, out_of_range, strings, too_deep};
 use regex::Regex;
@@ -277,6 +278,7 @@ pub struct Tool {
     pub(crate) data_classes: Vec<String>,
     irreversible: bool,
     max_calls: Option<u64>,
+    pub(crate) budget: Option<Budget>,
     allow_data: Vec<Entity>,
     /// None: arguments are not constrained.
     args: Option<BTreeMap<String, Arg>>,
@@ -295,6 +297,7 @@ struct RawTool {
     #[serde(default)]
     irreversible: bool,
     max_calls: Option<u64>,
+    budget: Option<Budget>,
     #[serde(default)]
     allow_data: Vec<Entity>,
     args: Option<BTreeMap<String, Map<String, Value>>>,
@@ -306,6 +309,12 @@ impl Tool {
         let raw = RawTool::deserialize(data).map_err(|e| PolicyError(format!("tools[{name}]: {e}")))?;
         if raw.action == Disposition::Modify {
             return invalid(format!("tools[{name}].action must be allow, ask or deny"));
+        }
+        if let (Some(budget), Some(args)) = (&raw.budget, &raw.args)
+            && !args.contains_key(&budget.arg)
+            && !args.contains_key("*")
+        {
+            return invalid(format!("tools[{name}].budget: {} is not in args", budget.arg));
         }
         let args = raw.args.map(|args| {
             args.into_iter()
@@ -322,6 +331,7 @@ impl Tool {
             data_classes: raw.data_classes,
             irreversible: raw.irreversible,
             max_calls: raw.max_calls,
+            budget: raw.budget,
             allow_data: raw.allow_data,
         })
     }
@@ -361,6 +371,11 @@ struct Raw {
     #[serde(default)]
     tools: Vec<Value>,
     skills_lockfile: Option<String>,
+    max_steps: Option<u64>,
+    max_calls_per_minute: Option<u64>,
+    max_repeats: Option<u64>,
+    #[serde(default = "ask")]
+    on_limit: Disposition,
 }
 
 fn ask() -> Disposition {
@@ -381,6 +396,8 @@ pub struct State {
     pub tainted: bool,
     pub sensitive: bool,
     pub calls: u64,
+    /// Sum of the tool's budget argument, in millionths.
+    pub spent: i64,
     pub ceiling: Option<Vec<String>>,
 }
 
@@ -397,7 +414,16 @@ pub struct Policy {
     data: BTreeMap<Entity, DataAction>,
     tools: Vec<Tool>,
     skills_lockfile: Option<PathBuf>,
+    pub(crate) limits: Limits,
 }
+
+const BUILT_IN: [(&str, &str); 5] = [
+    ("starter", include_str!("../policies/starter.yaml")),
+    ("coding-agent", include_str!("../policies/coding-agent.yaml")),
+    ("support-agent", include_str!("../policies/support-agent.yaml")),
+    ("data-analyst", include_str!("../policies/data-analyst.yaml")),
+    ("mcp-client", include_str!("../policies/mcp-client.yaml")),
+];
 
 enum Refusal {
     Deny(String),
@@ -411,17 +437,21 @@ impl From<SinkViolation> for Refusal {
 }
 
 impl Policy {
+    pub fn is_built_in(name: &str) -> bool {
+        BUILT_IN.iter().any(|(built_in, _)| *built_in == name)
+    }
+
     /// `source` is the name of a built-in policy or a file path.
     pub fn load(source: &str) -> Result<Self, PolicyError> {
         let failed = |e: &dyn std::fmt::Display| PolicyError(format!("cannot read policy {source}: {e}"));
-        let (text, base) = match source {
-            "starter" => (include_str!("../policies/starter.yaml").to_string(), Path::new(".")),
-            "coding-agent" => (include_str!("../policies/coding-agent.yaml").to_string(), Path::new(".")),
-            _ => (std::fs::read_to_string(source).map_err(|e| failed(&e))?, Path::new(source).parent().unwrap_or(Path::new("."))),
+        let built_in = BUILT_IN.iter().find(|(name, _)| *name == source);
+        let (text, base) = match built_in {
+            Some((_, text)) => (text.to_string(), Path::new(".")),
+            None => (std::fs::read_to_string(source).map_err(|e| failed(&e))?, Path::new(source).parent().unwrap_or(Path::new("."))),
         };
         let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).map_err(|e| failed(&e))?;
         let mut policy = Self::from_value(to_json(yaml)?, base.into())?;
-        if !matches!(source, "starter" | "coding-agent") {
+        if built_in.is_none() {
             policy.protect(Path::new(source));
         }
         Ok(policy)
@@ -447,8 +477,11 @@ impl Policy {
         if raw.version != 1 {
             return invalid("version must be 1");
         }
-        if [raw.unknown_tool, raw.trifecta, raw.protected_action].iter().any(|d| *d < Disposition::Ask) {
-            return invalid("unknown_tool, trifecta and protected_action must be ask or deny");
+        if [raw.unknown_tool, raw.trifecta, raw.protected_action, raw.on_limit].iter().any(|d| *d < Disposition::Ask) {
+            return invalid("unknown_tool, trifecta, protected_action and on_limit must be ask or deny");
+        }
+        if [raw.max_steps, raw.max_calls_per_minute, raw.max_repeats].contains(&Some(0)) {
+            return invalid("max_steps, max_calls_per_minute and max_repeats must be 1 or more");
         }
         if !(1..=86_400).contains(&raw.approval_ttl_seconds) {
             return invalid("approval_ttl_seconds must be 1 to 86400");
@@ -478,6 +511,7 @@ impl Policy {
             block_at: raw.block_at,
             data: rules,
             tools,
+            limits: Limits { max_steps: raw.max_steps, max_calls_per_minute: raw.max_calls_per_minute, max_repeats: raw.max_repeats, on_limit: raw.on_limit },
             skills_lockfile: raw.skills_lockfile.map(|p| base.join(expand_home(&p))),
             base,
         };
@@ -513,6 +547,7 @@ impl Policy {
                 data_classes: Vec::new(),
                 irreversible: false,
                 max_calls: None,
+                budget: None,
                 allow_data: Vec::new(),
                 args: None,
             }),
@@ -563,6 +598,9 @@ impl Policy {
         }
         d.value = Value::Object(checked);
         self.data_in_args(&tool, &mut d);
+        if let Some(budget) = &tool.budget {
+            budget.check(&tool.name, state.spent, self.limits.on_limit, &mut d);
+        }
         let sensitive = state.sensitive || !tool.data_classes.is_empty() || !d.signals.is_empty();
         if state.tainted && tool.side_effect != SideEffect::Read && sensitive {
             let to = if tool.irreversible { Disposition::Deny } else { self.trifecta };
@@ -822,7 +860,7 @@ fn is_protected(path: &Path, patterns: &[String]) -> bool {
 }
 
 /// `*` matches any run of characters, `?` one. Linear memory, no backtracking beyond the last `*`.
-fn glob(pattern: &str, text: &str) -> bool {
+pub(crate) fn glob(pattern: &str, text: &str) -> bool {
     let (pattern, text): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
     let (mut p, mut t, mut retry) = (0, 0, None);
     while t < text.len() {
@@ -1178,7 +1216,7 @@ mod tests {
 
     #[test]
     fn built_in_globs_do_not_match_names_a_server_chooses() {
-        for name in ["starter", "coding-agent"] {
+        for (name, _) in BUILT_IN {
             let p = Policy::load(name).unwrap();
             for tool in &p.tools {
                 assert!(!tool.name.starts_with(['*', '?']), "{name}: {}", tool.name);

@@ -4,7 +4,7 @@
 use crate::hook;
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
-use sekisho_guard::Guard;
+use sekisho_guard::{Guard, Policy};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -270,7 +270,7 @@ pub fn settings(agent: Agent, executable: &str, policy: &str, state: &str) -> Re
     }
     // The hook may start in another folder.
     let fixed = |path: &str| if path.starts_with("~/") { Ok(path.to_string()) } else { std::path::absolute(path).map(|p| p.display().to_string()) };
-    let policy = if matches!(policy, "starter" | "coding-agent") { policy.to_string() } else { fixed(policy)? };
+    let policy = if Policy::is_built_in(policy) { policy.to_string() } else { fixed(policy)? };
     let mut command: Vec<String> = [executable, "hook", "--agent", agent.name(), "--policy", &policy].map(String::from).into();
     if state != "~/.sekisho" {
         command.extend(["--state".into(), fixed(state)?]);
