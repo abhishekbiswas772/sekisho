@@ -1,8 +1,11 @@
 //! Command line. Exit codes: 0 clean or review, 1 blocked, 2 usage or config error, 3 incomplete.
 
 mod acs;
+mod agents;
+mod baseline;
 mod evals;
 mod hook;
+mod init;
 mod mcp;
 mod triage;
 mod update;
@@ -60,19 +63,29 @@ enum Command {
         #[arg(long, default_value_t = 8787)]
         port: u16,
     },
-    /// Claude Code hook; reads one event on stdin
+    /// Hook for a coding agent; reads one event on stdin
     Hook {
+        #[arg(long, value_enum, default_value = "claude")]
+        agent: agents::Agent,
         /// Policy file, or a built-in name: starter, coding-agent
         #[arg(long, default_value = "coding-agent")]
         policy: String,
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
-        /// Print the settings block to add to Claude Code
+        /// Print the settings block to add to the agent; for OpenCode, the plugin file
         #[arg(long)]
         print_settings: bool,
         /// The event this hook is registered for
         #[arg(long)]
         event: Option<String>,
+    },
+    /// Set up Sekisho in the current project. Writes only files that do not exist yet, and never the agent's settings
+    Init {
+        #[arg(long, value_enum, default_value = "claude")]
+        agent: agents::Agent,
+        /// Only show what would be written
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Run an MCP stdio server behind the guard
     Proxy {
@@ -147,6 +160,8 @@ enum Scan {
         /// Do not write sekisho-report.md, the list of fixes in order, to the current directory
         #[arg(long)]
         no_report: bool,
+        #[command(flatten)]
+        baseline: baseline::Options,
         #[command(flatten)]
         report: Report,
     },
@@ -387,11 +402,17 @@ fn parse_event(input: &[u8]) -> Result<Value> {
 /// File names that MCP clients read from a project.
 const MCP_CONFIGS: &[&str] = &[".mcp.json", "mcp.json", "claude_desktop_config.json"];
 
+fn mcp_configs(root: &Path) -> Vec<walkdir::DirEntry> {
+    let is_config = |e: &walkdir::DirEntry| !e.file_type().is_dir() && e.file_name().to_str().is_some_and(|n| MCP_CONFIGS.contains(&&*n.to_lowercase()));
+    let walk = walkdir::WalkDir::new(root).sort_by_file_name().into_iter();
+    walk.filter_entry(|e| e.file_name() != "node_modules" && e.file_name() != ".git").flatten().filter(is_config).collect()
+}
+
 fn skips(no_skip: bool) -> Skips {
     if no_skip { Skips::None } else { Skips::Default }
 }
 
-fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, report: &Report) -> Result<i32> {
+fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, baseline: &baseline::Options, report: &Report) -> Result<i32> {
     ensure!(root.is_dir(), "{} is not a directory", root.display());
     let mut findings = sekisho_p2x::scan_path_with(root, skips);
     let python = !findings.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON);
@@ -420,12 +441,11 @@ fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, rep
         findings.push(finding.fix("Review the skills, then run `sekisho scan skills . --lock sekisho.lock.json` and commit the file."));
     }
 
-    let is_config = |e: &walkdir::DirEntry| !e.file_type().is_dir() && e.file_name().to_str().is_some_and(|n| MCP_CONFIGS.contains(&&*n.to_lowercase()));
-    let walk = walkdir::WalkDir::new(root).sort_by_file_name().into_iter();
-    let configs: Vec<_> = walk.filter_entry(|e| e.file_name() != "node_modules" && e.file_name() != ".git").flatten().filter(is_config).collect();
+    let configs = mcp_configs(root);
     findings.extend(configs.iter().flat_map(|c| mcp::scan_config(c.path())));
 
     eprintln!("scanned: Python {}, {} skills, {} MCP configs", if python { "yes" } else { "none found" }, skills.len(), configs.len());
+    let gone = baseline.apply(root, &mut findings)?;
     if write_plan {
         let path = Path::new("sekisho-report.md");
         // The plan is a convenience, so a read-only folder does not fail the scan.
@@ -434,7 +454,7 @@ fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, rep
             Err(e) => eprintln!("no fix plan: {}", safe(&format!("{e:#}"), 300)),
         }
     }
-    report.emit(&findings, json!({"scanned": {"python": python, "skills": skills.len(), "mcp_configs": configs.len()}}))
+    report.emit(&findings, json!({"scanned": {"python": python, "skills": skills.len(), "mcp_configs": configs.len()}, "baseline_gone": gone}))
 }
 
 fn explain(policy: &str) -> Result<i32> {
@@ -487,7 +507,9 @@ fn display(action: &Value) -> Result<String> {
 
 fn run(command: Command) -> Result<i32> {
     match command {
-        Command::Scan(Scan::All { path, require_lock, no_skip, no_report, report }) => scan_all(&path, require_lock, skips(no_skip), !no_report, &report),
+        Command::Scan(Scan::All { path, require_lock, no_skip, no_report, baseline, report }) => {
+            scan_all(&path, require_lock, skips(no_skip), !no_report, &baseline, &report)
+        }
         Command::Scan(Scan::Skills { paths, report, lock, accept, accept_until }) => {
             scan_skills(&paths, &report, lock.as_deref(), accept.as_deref(), accept_until)
         }
@@ -553,23 +575,24 @@ fn run(command: Command) -> Result<i32> {
             acs::serve(server, guardian);
             bail!("the server stopped")
         }
-        Command::Hook { policy, state, print_settings, event } => {
+        Command::Init { agent, dry_run } => init::run(agent, dry_run),
+        Command::Hook { agent, policy, state, print_settings, event } => {
             if print_settings {
                 let exe = std::env::current_exe()?.display().to_string();
-                println!("{}", serde_json::to_string_pretty(&hook::settings(&exe, &policy))?);
+                println!("{}", agents::settings(agent, &exe, &policy, &state)?.trim_end());
                 return Ok(0);
             }
             let mut input = Vec::new();
             std::io::stdin().take(MAX_EVENT + 1).read_to_end(&mut input)?;
             let guard = open(&policy, &state);
-            let answer = guard.as_ref().map_err(|e| anyhow!("{e:#}")).and_then(|g| hook::decide(g, &parse_event(&input)?));
+            let answer = guard.as_ref().map_err(|e| anyhow!("{e:#}")).and_then(|g| agents::decide(agent, g, &parse_event(&input)?));
             match answer {
                 Ok(Some(out)) => println!("{out}"),
                 Ok(None) => {}
-                Err(e) if event.as_deref() == Some("PostToolUse") => {
+                Err(e) if event.as_deref().is_some_and(|name| agent.is_output(name)) => {
                     let problem = safe(&format!("{e:#}"), 200);
                     eprintln!("sekisho: {problem}");
-                    println!("{}", hook::withhold(guard.as_ref().ok(), &input, &problem));
+                    println!("{}", agents::withhold(agent, guard.as_ref().ok(), &input, event.as_deref().unwrap_or_default(), &problem));
                 }
                 Err(e) => return Err(e),
             }
