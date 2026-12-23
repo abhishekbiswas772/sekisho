@@ -11,7 +11,8 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-pub fn decide(guard: &Guard, event: &Value) -> Result<Option<Value>> {
+/// `approvals`: the agent cannot ask, so an `ask` waits for `sekisho approvals resolve` and the reason says so.
+pub fn decide(guard: &Guard, event: &Value, approvals: bool) -> Result<Option<Value>> {
     let kind = event["hook_event_name"].as_str().context("hook_event_name is missing")?;
     let session = event["session_id"].as_str().context("session_id is missing")?;
     match kind {
@@ -29,7 +30,7 @@ pub fn decide(guard: &Guard, event: &Value) -> Result<Option<Value>> {
         "PreToolUse" => {
             let tool = event["tool_name"].as_str().context("tool_name is missing")?;
             let args = event["tool_input"].as_object().context("tool_input is not an object")?;
-            let mut d = guard.authorize(session, tool, args, false, None)?;
+            let mut d = guard.authorize(session, tool, args, approvals, None)?;
             if tool == "Skill" {
                 check_skill(guard, event, &mut d)?;
             }
@@ -38,7 +39,18 @@ pub fn decide(guard: &Guard, event: &Value) -> Result<Option<Value>> {
             }
             let mut out = Map::new();
             out.insert("hookEventName".into(), kind.into());
-            out.insert("permissionDecisionReason".into(), format!("Sekisho: {}", d.reasons.join("; ")).into());
+            let mut reason = format!("Sekisho: {}", d.reasons.join("; "));
+            if approvals && d.disposition != Disposition::Deny {
+                reason += &match d.approval_id.as_ref().filter(|_| d.disposition == Disposition::Ask) {
+                    Some(id) => format!(
+                        ". This needs a person: run `sekisho approvals resolve {id} --state '{}'` in a terminal within {} seconds, then repeat the same call",
+                        guard.dir().display(),
+                        guard.policy().approval_ttl()
+                    ),
+                    None => ". This needs a person, and this agent offers no way to ask or to change the input".into(),
+                };
+            }
+            out.insert("permissionDecisionReason".into(), reason.into());
             // Changed input still goes to the person, never straight through.
             let decision = if d.disposition == Disposition::Deny { "deny" } else { "ask" };
             out.insert("permissionDecision".into(), decision.into());
@@ -95,7 +107,7 @@ fn replace_lone_surrogates(text: &str) -> String {
 /// The answer when a tool result could not be inspected. The tool has already run, so exit 2 would only warn and still show it.
 /// A plain string fits MCP results; built-in tools have flat results that always parse.
 pub fn withhold(guard: Option<&Guard>, input: &[u8], problem: &str) -> Value {
-    static SESSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""session_id"\s*:\s*"([^"\\]{1,200})""#).expect("valid pattern"));
+    static SESSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(?:session|conversation)_id"\s*:\s*"([^"\\]{1,200})""#).expect("valid pattern"));
     if let (Some(guard), Some(found)) = (guard, SESSION.captures(&String::from_utf8_lossy(input))) {
         let _ = guard.inspect(&found[1], &Value::Null, Channel::ToolResult, false, None); // marks the session tainted
     }
