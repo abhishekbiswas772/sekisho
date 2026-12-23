@@ -9,6 +9,20 @@ Only a person can turn one `ask` into one execution.
 An approval covers the exact action and the reasons that were shown. If a new reason arises, for example because the trifecta rule now applies,
 the action needs a new approval. A rejection holds for the action whatever the reasons.
 
+## Built-in policies
+
+| | `starter` | `coding-agent` |
+|---|---|---|
+| For | An agent of your own; copy it and edit the tools | The Claude Code hook |
+| Tool that is not listed | `ask` | `ask` |
+| Writes to files that steer agents | `deny` | `ask` |
+| Personal data in content | redacted | allowed |
+| Secrets | blocked in actions, redacted in content | redacted |
+| Limits on arguments | SQL tables, hosts, folders, commands | shell patterns, which are not a sandbox |
+
+A relative `root` in a policy file starts at the folder of that file. In a built-in policy it starts at the folder where Sekisho was started,
+so `./workspace` in `starter` depends on where you run it. Use your own file for a fixed place.
+
 ## Top level
 
 | Key | Default | Meaning |
@@ -81,3 +95,22 @@ echo '{"tool": "db.query", "args": {"sql": "SELECT * FROM users"}}' | sekisho po
 ```
 
 `tainted` and `sensitive` can be added as booleans to see the trifecta rule.
+
+## Test a policy
+
+Write scenarios with the decision you expect, and run them in CI. The command exits with 1 if a decision differs.
+
+```yaml
+# cases.yaml
+- name: a web page must not lead to an unlisted tool
+  steps:
+    - {inspect: "Release notes for version 4.2.", channel: tool_result, expect: allow}
+    - {tool: crm.export, args: {}, expect: ask}
+```
+
+```sh
+sekisho policy test policy.yaml cases.yaml
+```
+
+A step either screens content (`inspect` and `channel`) or asks for an action (`tool` and `args`). The steps of one case share a session.
+No tool runs.

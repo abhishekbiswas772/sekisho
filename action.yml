@@ -1,6 +1,6 @@
 name: Sekisho scan
 author: abhishekbiswas772
-description: Scan agent skills, MCP configs and Python LLM code for prompt injection and supply-chain risks. Runs offline after the build.
+description: Scan agent skills, MCP configs and Python LLM code for prompt injection and supply-chain risks. The scan runs offline.
 branding: {icon: shield, color: red}
 inputs:
   path: {description: Directory to scan, default: "."}
@@ -11,11 +11,33 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Build sekisho
+    - name: Install sekisho
       shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REF: ${{ github.action_ref }}
       run: |
-        rustup toolchain install stable --profile minimal --no-self-update
-        cargo +stable install --locked --path "$GITHUB_ACTION_PATH/crates/sekisho"
+        # A release tag has a binary. It is used only if GitHub attests that the release workflow built it from that tag.
+        repo=abhishekbiswas772/sekisho
+        case "$(uname -s)-$(uname -m)" in
+          Linux-x86_64) target=x86_64-unknown-linux-musl ;;
+          Linux-aarch64) target=aarch64-unknown-linux-musl ;;
+          Darwin-arm64) target=aarch64-apple-darwin ;;
+          Darwin-x86_64) target=x86_64-apple-darwin ;;
+          *) target=none ;;
+        esac
+        dir="$(mktemp -d "$RUNNER_TEMP/sekisho-bin.XXXXXX")"
+        name="sekisho-$REF-$target"
+        if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+          gh release download "$REF" --repo "$repo" --pattern "$name.tar.gz" --dir "$dir" &&
+          gh attestation verify "$dir/$name.tar.gz" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$REF" &&
+          tar -xzf "$dir/$name.tar.gz" -C "$dir"; then
+          echo "$dir/$name" >> "$GITHUB_PATH"
+        else
+          echo "No attested binary for this ref and platform; building from source."
+          rustup toolchain install stable --profile minimal --no-self-update
+          cargo +stable install --locked --path "$GITHUB_ACTION_PATH/crates/sekisho"
+        fi
     - name: Scan
       id: scan
       shell: bash

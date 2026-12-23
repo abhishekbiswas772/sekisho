@@ -1,6 +1,6 @@
 # Contributing
 
-You need Rust 1.100 or later on Linux or macOS.
+You need Rust 1.100 or later on Linux or macOS. CI builds with the latest stable release. The [code of conduct](CODE_OF_CONDUCT.md) applies.
 
 ```sh
 cargo fmt --all

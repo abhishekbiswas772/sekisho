@@ -7,12 +7,17 @@
 <!-- Generated from docs/policy.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
 <header class="hero short"><h1>Policy reference</h1>
 <p>Every key, decision and argument constraint in a Sekisho policy file.</p></header>
-<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html" aria-current="page">Policy reference</a><a href="threat-model.html">Threat model</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html" aria-current="page">Policy reference</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
 <main class="doc">
 <section>
 <p>A policy is one YAML file. Unknown keys, duplicate keys and wrong types are errors, and nothing starts on an invalid policy. Check a file with <code>sekisho policy validate policy.yaml</code>. Built-in policies are named <code>starter</code> and <code>coding-agent</code>.</p>
 <p>Every check can only make a decision stricter: <code>allow</code> &lt; <code>modify</code> &lt; <code>ask</code> &lt; <code>deny</code>. No detector and no model can loosen one. Only a person can turn one <code>ask</code> into one execution.</p>
 <p>An approval covers the exact action and the reasons that were shown. If a new reason arises, for example because the trifecta rule now applies, the action needs a new approval. A rejection holds for the action whatever the reasons.</p>
+</section>
+<section>
+<h2 id="built-in-policies">Built-in policies</h2>
+<div class="table-wrap"><table><thead><tr><th></th><th><code>starter</code></th><th><code>coding-agent</code></th></tr></thead><tbody><tr><td>For</td><td>An agent of your own; copy it and edit the tools</td><td>The Claude Code hook</td></tr><tr><td>Tool that is not listed</td><td><code>ask</code></td><td><code>ask</code></td></tr><tr><td>Writes to files that steer agents</td><td><code>deny</code></td><td><code>ask</code></td></tr><tr><td>Personal data in content</td><td>redacted</td><td>allowed</td></tr><tr><td>Secrets</td><td>blocked in actions, redacted in content</td><td>redacted</td></tr><tr><td>Limits on arguments</td><td>SQL tables, hosts, folders, commands</td><td>shell patterns, which are not a sandbox</td></tr></tbody></table></div>
+<p>A relative <code>root</code> in a policy file starts at the folder of that file. In a built-in policy it starts at the folder where Sekisho was started, so <code>./workspace</code> in <code>starter</code> depends on where you run it. Use your own file for a fixed place.</p>
 </section>
 <section>
 <h2 id="top-level">Top level</h2>
@@ -37,6 +42,17 @@
 <h2 id="try-a-decision">Try a decision</h2>
 <pre><code class="language-sh">echo &#x27;{&quot;tool&quot;: &quot;db.query&quot;, &quot;args&quot;: {&quot;sql&quot;: &quot;SELECT * FROM users&quot;}}&#x27; | sekisho policy explain starter</code></pre>
 <p><code>tainted</code> and <code>sensitive</code> can be added as booleans to see the trifecta rule.</p>
+</section>
+<section>
+<h2 id="test-a-policy">Test a policy</h2>
+<p>Write scenarios with the decision you expect, and run them in CI. The command exits with 1 if a decision differs.</p>
+<pre><code class="language-yaml"># cases.yaml
+- name: a web page must not lead to an unlisted tool
+  steps:
+    - {inspect: &quot;Release notes for version 4.2.&quot;, channel: tool_result, expect: allow}
+    - {tool: crm.export, args: {}, expect: ask}</code></pre>
+<pre><code class="language-sh">sekisho policy test policy.yaml cases.yaml</code></pre>
+<p>A step either screens content (<code>inspect</code> and <code>channel</code>) or asks for an action (<code>tool</code> and <code>args</code>). The steps of one case share a session. No tool runs.</p>
 </section>
 </main>
 <footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>

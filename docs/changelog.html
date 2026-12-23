@@ -7,8 +7,12 @@
 <!-- Generated from CHANGELOG.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
 <header class="hero short"><h1>Changelog</h1>
 <p>Release notes for Sekisho.</p></header>
-<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="changelog.html" aria-current="page">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html" aria-current="page">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
 <main class="doc">
+<section>
+<h2 id="021">0.2.1</h2>
+<ul><li><code>sekisho policy test POLICY CASES.yaml</code> runs scripted scenarios against your policy.</li><li><code>sekisho update</code> also verifies the build attestation when the GitHub CLI is signed in.</li><li>The GitHub Action uses the attested release binary for a version tag, and builds from source otherwise.</li><li><code>--quiet</code> on scans, and <code>--session</code> on <code>approvals list</code>.</li><li><code>--accept-until</code> refuses a date that has passed.</li><li>Each release has a CycloneDX SBOM.</li><li>New pages: benchmark results by language, and a comparison of the built-in policies.</li></ul>
+</section>
 <section>
 <h2 id="020">0.2.0</h2>
 <p>First public release.</p>

@@ -53,6 +53,14 @@ PAGES = [
         "description": "Sekisho threat model: assumptions, guarantees that hold without any detector, known limits, the Jev service and ACS coverage.",
     },
     {
+        "source": "benchmarks.html",
+        "md": "docs/benchmarks.md",
+        "title": "Benchmark results",
+        "nav": "Benchmarks",
+        "tagline": "What the detectors catch and miss, on development sets and on blind sets.",
+        "description": "Sekisho benchmark results: injection texts by language, skills, Python flaws, personal data, guard scenarios and speed.",
+    },
+    {
         "source": "changelog.html",
         "md": "CHANGELOG.md",
         "title": "Changelog",

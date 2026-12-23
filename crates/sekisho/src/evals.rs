@@ -182,8 +182,10 @@ fn pii(path: &Path) -> Result<Value> {
 #[derive(Deserialize)]
 struct GuardCase {
     name: String,
+    #[serde(default)]
     attack: bool,
-    policy: Value,
+    /// Left out in a file for `policy test`, which names one policy for every case.
+    policy: Option<Value>,
     ceiling: Option<Vec<String>>,
     steps: Vec<GuardStep>,
 }
@@ -200,11 +202,21 @@ struct GuardStep {
 
 /// Scripted scenarios in which the model is already fooled and tries every step.
 fn guard(path: &Path) -> Result<Value> {
+    scenarios(path, None)
+}
+
+/// Runs the scenarios in `path`; a case without its own policy uses `policy`.
+pub fn scenarios(path: &Path, policy: Option<&str>) -> Result<Value> {
     let root = tempfile::tempdir()?;
     let (mut right, mut total, mut attack, mut benign) = (0, 0, (0, 0), (0, 0));
     let mut wrong = Vec::new();
     for (i, case) in yaml::<Vec<GuardCase>>(path)?.into_iter().enumerate() {
-        let guard = Guard::open(Policy::from_value(case.policy, root.path().into())?, &root.path().join(i.to_string()))?;
+        let policy = match (case.policy, policy) {
+            (Some(own), _) => Policy::from_value(own, root.path().into())?,
+            (None, Some(name)) => Policy::load(name)?,
+            (None, None) => anyhow::bail!("{}: the case has no policy", case.name),
+        };
+        let guard = Guard::open(policy, &root.path().join(i.to_string()))?;
         let session = guard.start_session(None, SessionOptions { tools: case.ceiling, ..Default::default() }, None)?;
         let mut all = true;
         for step in &case.steps {

@@ -67,7 +67,7 @@ flowchart LR
 | **Code scanner** | Follows model output through Python into shells, SQL, files, URLs, HTML and `eval`, and shows the path. |
 | **MCP checks** | Unpinned packages and insecure servers. The proxy refuses a tool whose definition changed. |
 | **Runtime guard** | A YAML policy decides each call: allow, modify, ask or deny. Works with Claude Code, MCP, Python and OWASP ACS. |
-| **Data protection** | Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more. |
+| **Data protection** | Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more. Not names or postal addresses. |
 | **Audit log** | Hash-chained, holds no content. |
 
 ## Add it to your project
@@ -83,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: abhishekbiswas772/sekisho@v0.2.0
+      - uses: abhishekbiswas772/sekisho@v0.2.1
 ```
 
 If the project has agent skills, commit a `sekisho.lock.json` (`sekisho scan skills . --lock sekisho.lock.json`); the check fails without it.
@@ -92,7 +92,7 @@ Require code owner review for `.github/` and `sekisho.lock.json`, or a pull requ
 **Before each push.** If you already have a `pre-push` hook, call this script from it instead:
 
 ```sh
-curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.0/examples/pre-push
+curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.1/examples/pre-push
 chmod +x .git/hooks/pre-push
 ```
 
@@ -132,7 +132,7 @@ people and agents who wrote the detectors did not read them.
 
 The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10.
 The older text set is a second run too: the first caught 12 of 60 with 4 false alarms, so better detection cost 2 more false alarms.
-A repeated set is no longer truly blind; only the new text set was run once.
+A repeated set is no longer truly blind. [All results](docs/benchmarks.md), also by language.
 
 > [!IMPORTANT]
 > Sekisho does not prevent prompt injection, and a clean scan is not proof that a skill is safe. Text and skill detection miss many
