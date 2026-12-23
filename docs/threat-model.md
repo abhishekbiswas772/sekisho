@@ -32,9 +32,9 @@ directory (`~/.sekisho`) or the operating system account that owns them.
 - **Taint is per session.** One untrusted page makes the rest of the session cautious.
 - **Redacted personal data still marks a session sensitive.** One email address on a web page is enough to make later writes ask
   under the `starter` policy. Set `data: {default: allow, secret: block}` if that costs too many approvals.
-- **Names and postal addresses are not detected.** Only values with a recognisable format are.
+- **Names and postal addresses are off by default,** and found only by labels, titles and address shape. See [names](names.md).
 - **Images, audio, archives and binaries are not inspected.** A skill that contains an unreadable file is `incomplete`, never `clean`.
-- **P2X covers Python,** in files and notebooks. Notebook lines that start with `!`, reflection, dynamic imports and flows between processes are missed.
+- **P2X covers Python, TypeScript and JavaScript.** For the last two see [typescript](typescript.md). In Python, in files and notebooks. Notebook lines that start with `!`, reflection, dynamic imports and flows between processes are missed.
 - **The audit log shows edits, deletions, reordering and truncation**, but not a rollback of the whole database or the removal of a
   whole session. ACS clients receive the chain head with each answer and can keep it as an outside witness.
 

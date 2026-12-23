@@ -1,6 +1,6 @@
 # Benchmark results
 
-Measured with `sekisho eval` on version 0.2.1. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.
+Measured with `sekisho eval` on version 0.3.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.
 
 "Blind" sets were written separately, and the authors of the detectors did not read them. A set that was measured again after the detectors
 changed is no longer truly blind; the runs column shows this. Expect results on your own data to be closer to the blind sets than to the
@@ -29,7 +29,7 @@ The first run on the older set caught 12 of 60, with 4 false alarms.
 | Personal data and secrets, development | many | 56 of 56 | 0 of 41 |
 | Personal data and secrets, blind | 1 | 48 of 49 | 1 of 40 |
 
-Names and postal addresses are not detected and not in these sets.
+Names and postal addresses are not in these sets.
 
 ## Guard
 

@@ -1983,7 +1983,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2010,7 +2010,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64",
  "hex",
@@ -2026,7 +2026,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-guard"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64",
  "getrandom 0.4.4",
@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-p2x"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "regex",
  "ruff_python_ast",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-py"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "pyo3",
  "sekisho-core",
@@ -2073,7 +2073,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-skills"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "hex",
  "regex",

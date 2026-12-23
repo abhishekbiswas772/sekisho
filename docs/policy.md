@@ -1,7 +1,7 @@
 # Policy reference
 
 A policy is one YAML file. Unknown keys, duplicate keys and wrong types are errors, and nothing starts on an invalid policy.
-Check a file with `sekisho policy validate policy.yaml`. Built-in policies are named `starter` and `coding-agent`.
+Check a file with `sekisho policy validate policy.yaml`. Built-in policies are named `starter`, `coding-agent`, `support-agent`, `data-analyst` and `mcp-client`; the last three are described in [limits](limits.md#policy-packs).
 
 Every check can only make a decision stricter: `allow` < `modify` < `ask` < `deny`. No detector and no model can loosen one.
 Only a person can turn one `ask` into one execution.
