@@ -22,7 +22,7 @@ sekisho scan all</code></pre>
 <h3>Update</h3>
 <pre><code>sekisho update --check   # only look
 sekisho update           # install the latest release</code></pre>
-<p>The download is checked against the release's checksum and started once before it replaces the old binary. If a check fails, the old binary stays. Policies, approvals and the audit log are not touched. The checksum does not protect against a hijacked GitHub account; for that, download the archive and run <code>gh attestation verify FILE -R abhishekbiswas772/sekisho</code>. The Python wheel, the pre-push hook and the GitHub Action have their own versions and are not updated by this command.</p>
+<p>The download is checked against the release's checksum and started once before it replaces the old binary. If the GitHub CLI is installed and signed in, the build attestation is checked too: it proves that the release workflow of this repository built the file. The last line of the update says what was checked. If a check fails, the old binary stays. Policies, approvals and the audit log are not touched. The Python wheel, the pre-push hook and the GitHub Action have their own versions and are not updated by this command.</p>
 <h3>Exit codes</h3>
 <table><tr><th>Code</th><th>Meaning</th><th>In a pipeline</th></tr>
 <tr><td>0</td><td>Clean, or findings below the limit to review</td><td>Pass</td></tr><tr><td>1</td><td>Blocked</td><td>Stop</td></tr><tr><td>2</td><td>Wrong usage or configuration</td><td>Stop</td></tr><tr><td>3</td><td>Something could not be analysed</td><td>Stop</td></tr></table></section>
@@ -36,7 +36,7 @@ sekisho scan mcp .mcp.json           # MCP client configuration</code></pre>
 <p>For gates, add <code>--no-skip</code> to read virtual environments and build folders too, and <code>--require-lock</code> to fail when a project has skills but no lockfile. The hook and the GitHub Action use both. That includes a committed <code>node_modules</code> or vendored Python, because a pull request could hide code there; keep such folders out of the repository.</p>
 <p>Jupyter notebooks are read too. Line numbers count the lines of the code cells only. Lines that start with <code>!</code> and cells such as <code>%%bash</code> are not analysed.</p>
 <p>To accept one Python finding, put <code># sekisho: ignore[SEK-P2X-CMD-001] owner=ana until=2027-05-01</code> on its line. It stays in the report as low, and the date can be at most 180 days ahead.</p>
-<p>Useful options: <code>--format json|sarif</code>, <code>--output FILE</code>, <code>--fail-on medium|high|critical</code> (default <code>high</code>) and <code>--verbose</code>.</p>
+<p>Useful options: <code>--format json|sarif</code>, <code>--output FILE</code>, <code>--fail-on medium|high|critical</code> (default <code>high</code>), <code>--quiet</code> and <code>--verbose</code>. A JSON report has a <code>schema_version</code>, now 1; it changes only when a field is removed or gets another meaning.</p>
 <h3>Lock the skills you reviewed</h3>
 <pre><code>sekisho scan skills .claude/skills --lock sekisho.lock.json
 sekisho verify .claude/skills --lock sekisho.lock.json</code></pre>
@@ -44,7 +44,7 @@ sekisho verify .claude/skills --lock sekisho.lock.json</code></pre>
 
 <section id="push"><h2>Check commits before push</h2>
 <p>Run this in the repository you want to protect. If it already has a <code>pre-push</code> hook, call this script from it instead of replacing it.</p>
-<pre><code>curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.0/examples/pre-push
+<pre><code>curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.1/examples/pre-push
 chmod +x .git/hooks/pre-push</code></pre>
 <p>The hook checks out each pushed commit to a temporary folder and runs <code>sekisho scan all</code> on it. Uncommitted files do not affect it.</p>
 <p>Git hooks are local and <code>git push --no-verify</code> skips them. The hook gives fast feedback; the pull request gate enforces.</p></section>
@@ -67,7 +67,7 @@ chmod +x .git/hooks/pre-push</code></pre>
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: abhishekbiswas772/sekisho@v0.2.0</code></pre>
+      - uses: abhishekbiswas772/sekisho@v0.2.1</code></pre>
 <h3>Other CI systems</h3>
 <pre><code>sekisho scan all</code></pre></section>
 
@@ -98,7 +98,7 @@ sekisho audit verify</code></pre>
 
 <section id="python"><h2>Use it from Python</h2>
 <p>Download the wheel for your system from the <a href="https://github.com/abhishekbiswas772/sekisho/releases">releases page</a>, then:</p>
-<pre><code>pip install ./sekisho-0.2.0-*.whl</code></pre>
+<pre><code>pip install ./sekisho-0.2.1-*.whl</code></pre>
 <pre><code>from sekisho import ApprovalRequired, Denied, Guard
 from sekisho.sinks import run_command
 
@@ -130,7 +130,7 @@ echo '{"tool": "shell", "args": {}}' | sekisho policy explain policy.yaml</code>
 <p>Checks only make a decision stricter: allow, modify, ask, deny. When untrusted content and sensitive data are both in a session, consequential actions ask a person. All keys are in <a href="policy.html">the policy reference</a>.</p></section>
 
 <section id="jev"><h2>Optional: Jev for the review queue</h2>
-<p class="warn">This sends data out. Jev is a hosted TypeSafe API. For each ambiguous finding, Sekisho sends the rule, category, severity, confidence and redacted message to <code>api.typesafe.ai</code>. Paths, evidence and code stay local. Names are not detected by redaction.</p>
+<p class="warn">This sends data out. Jev is a hosted TypeSafe API. For each ambiguous finding, Sekisho sends the rule, category, severity, confidence and redacted message to <code>api.typesafe.ai</code>. Paths, evidence and code stay local. Names are not detected by redaction. Sekisho has no contract with TypeSafe on your behalf: read their terms and privacy policy, and get your organisation's approval, before you send anything.</p>
 <pre><code>sekisho scan p2x . --format json --output report.json
 sekisho triage report.json                      # local order, sends nothing
 export TYPESAFE_API_KEY=...
@@ -160,6 +160,7 @@ sekisho triage report.json --send-to-typesafe   # asks jev-1.16.0</code></pre>
 <li><a href="overview.html"><b>Overview</b></a><span>What Sekisho does, how well it works, privacy and quick start.</span></li>
 <li><a href="policy.html"><b>Policy reference</b></a><span>Top-level keys, tools, argument constraints and how to explain a decision.</span></li>
 <li><a href="threat-model.html"><b>Threat model and limits</b></a><span>What Sekisho assumes, what holds without a detector, and what it does not do.</span></li>
+<li><a href="benchmarks.html"><b>Benchmark results</b></a><span>What the detectors catch and miss, by language and test set.</span></li>
 <li><a href="changelog.html"><b>Changelog</b></a><span>Release notes for each version.</span></li>
 <li><a href="contributing.html"><b>Contributing</b></a><span>Build, test and send changes; release steps.</span></li>
 <li><a href="security.html"><b>Security</b></a><span>How to report a vulnerability and what is in scope.</span></li>

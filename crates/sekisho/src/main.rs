@@ -194,6 +194,11 @@ enum PolicyCommand {
     Explain {
         policy: String,
     },
+    /// Run scripted scenarios against a policy. Exits 1 if a step gets another decision than expected
+    Test {
+        policy: String,
+        cases: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -201,6 +206,8 @@ enum ApprovalsCommand {
     List {
         #[command(flatten)]
         runtime: Runtime,
+        #[arg(long)]
+        session: Option<String>,
     },
     Resolve {
         id: String,
@@ -266,10 +273,17 @@ struct Report {
     /// Include info findings
     #[arg(long)]
     verbose: bool,
+    /// Print only the verdict in table format
+    #[arg(long, conflicts_with = "verbose")]
+    quiet: bool,
 }
 
+/// A date that has not passed yet.
 fn day(text: &str) -> Result<time::Date, String> {
-    time::Date::parse(text, time::macros::format_description!("[year]-[month]-[day]")).map_err(|_| "write the date as YYYY-MM-DD".into())
+    let today = time::OffsetDateTime::now_utc().date();
+    time::Date::parse(text, time::macros::format_description!("[year]-[month]-[day]"))
+        .map_err(|_| "write the date as YYYY-MM-DD".to_string())
+        .and_then(|day| if day < today { Err("the date has passed".into()) } else { Ok(day) })
 }
 
 /// Writes a file without following a link in its place, so a scanned project cannot redirect the write.
@@ -290,7 +304,7 @@ impl Report {
 
     fn emit(&self, findings: &[Finding], extra: Value) -> Result<i32> {
         let verdict = verdict(findings, self.limit());
-        let body = table(findings, self.verbose);
+        let body = if self.quiet { String::new() } else { table(findings, self.verbose) };
         let readable = format!("{body}{}verdict: {}", if body.is_empty() { "" } else { "\n\n" }, verdict.as_str());
         let text = match self.format {
             Format::Table => readable.clone(),
@@ -347,7 +361,7 @@ fn scan_skills(paths: &[PathBuf], report: &Report, lock: Option<&Path>, accept: 
         )
         .collect();
     let code = report.emit(&findings, json!({"skills": summary}))?;
-    if matches!(report.format, Format::Table) && report.output.is_none() {
+    if matches!(report.format, Format::Table) && report.output.is_none() && !report.quiet {
         for r in &results {
             let can = if r.capabilities.is_empty() { "nothing detected".into() } else { r.capabilities.join(", ") };
             println!("{:<10} {}  can: {can}", r.verdict.as_str(), safe(&r.name, 100));
@@ -521,6 +535,15 @@ fn run(command: Command) -> Result<i32> {
             Ok(0)
         }
         Command::Policy(PolicyCommand::Explain { policy }) => explain(&policy),
+        Command::Policy(PolicyCommand::Test { policy, cases }) => {
+            let result = evals::scenarios(&cases, Some(&policy))?;
+            let wrong = result["wrong"].as_array().context("no result")?;
+            for problem in wrong {
+                println!("{}", safe(problem.as_str().unwrap_or_default(), 500));
+            }
+            println!("{} checks, {} wrong", result["steps"], wrong.len());
+            Ok(i32::from(!wrong.is_empty()))
+        }
         Command::Guard { runtime, port } => {
             let guard = runtime.open()?;
             let path = guard.dir().join("acs-secret");
@@ -557,7 +580,7 @@ fn run(command: Command) -> Result<i32> {
         }
         Command::Pause { state } => {
             let file = open("starter", &state)?.pause_file();
-            std::fs::write(&file, "")?;
+            write_plain(&file, "")?;
             println!("paused: every tool call that uses {} is denied until `sekisho resume`", file.parent().unwrap_or(&file).display());
             Ok(0)
         }
@@ -570,10 +593,11 @@ fn run(command: Command) -> Result<i32> {
             }
             Ok(0)
         }
-        Command::Approvals { command: ApprovalsCommand::List { runtime } } => {
-            let waiting = runtime.open()?.pending()?;
+        Command::Approvals { command: ApprovalsCommand::List { runtime, session } } => {
+            let mut waiting = runtime.open()?.pending()?;
+            waiting.retain(|p| session.as_ref().is_none_or(|s| *s == p.session));
             for p in &waiting {
-                println!("{}  {}\n          {}", p.id, display(&p.display)?, safe(&p.reasons.join("; "), 500));
+                println!("{}  session {}  {}\n          {}", p.id, safe(&p.session, 100), display(&p.display)?, safe(&p.reasons.join("; "), 500));
             }
             eprintln!("{} waiting", waiting.len());
             Ok(0)

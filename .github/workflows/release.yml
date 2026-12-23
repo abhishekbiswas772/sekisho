@@ -26,16 +26,13 @@ jobs:
         include:
           - {os: ubuntu-latest, target: x86_64-unknown-linux-musl}
           - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl}
-          - {os: macos-latest, target: aarch64-apple-darwin}
-          - {os: macos-latest, target: x86_64-apple-darwin}
     runs-on: ${{ matrix.os }}
     env: {TARGET: "${{ matrix.target }}"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - run: rustup toolchain install stable --profile minimal --target "$TARGET" --no-self-update && rustup default stable
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools > /dev/null
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools > /dev/null
       - run: cargo build --release --locked -p sekisho --target "$TARGET"
       - run: |
           name="sekisho-$GITHUB_REF_NAME-$TARGET"
@@ -53,8 +50,6 @@ jobs:
         include:
           - {os: ubuntu-latest, target: x86_64}
           - {os: ubuntu-24.04-arm, target: aarch64}
-          - {os: macos-latest, target: aarch64}
-          - {os: macos-latest, target: x86_64}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,9 +63,33 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: "wheel-${{ matrix.os }}-${{ matrix.target }}", path: dist/*.whl, if-no-files-found: error}
 
+  macos:
+    # One job for everything, because GitHub often has no free macOS runner and each job waits for its own.
+    name: Binaries and wheels (macOS)
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin --no-self-update && rustup default stable
+      - run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p sekisho --target "$target"
+            name="sekisho-$GITHUB_REF_NAME-$target"
+            mkdir "$name" && cp "target/$target/release/sekisho" README.md LICENSE examples/pre-push "$name"
+            tar czf "$name.tar.gz" "$name"
+          done
+          "sekisho-$GITHUB_REF_NAME-aarch64-apple-darwin/sekisho" --version
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with: {target: aarch64, maturin-version: v1.17.0, args: --release --locked --manifest-path crates/sekisho-py/Cargo.toml --out .}
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with: {target: x86_64, maturin-version: v1.17.0, args: --release --locked --manifest-path crates/sekisho-py/Cargo.toml --out .}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: macos, path: "*.tar.gz\n*.whl", if-no-files-found: error}
+
   publish:
     name: Publish
-    needs: [ci, binaries, wheels]
+    needs: [ci, binaries, wheels, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -81,6 +100,10 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {path: dist, merge-multiple: true}
+      - run: |
+          cargo install --locked cargo-cyclonedx --version 0.5.10
+          cargo cyclonedx --manifest-path crates/sekisho/Cargo.toml --format json --override-filename sbom
+          mv crates/sekisho/sbom.json "dist/sekisho-$GITHUB_REF_NAME.cdx.json"
       - run: cd dist && sha256sum ./* > SHA256SUMS && cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: {subject-path: "dist/*"}

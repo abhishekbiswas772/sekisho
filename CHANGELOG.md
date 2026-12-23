@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+- `sekisho policy test POLICY CASES.yaml` runs scripted scenarios against your policy.
+- `sekisho update` also verifies the build attestation when the GitHub CLI is signed in.
+- The GitHub Action uses the attested release binary for a version tag, and builds from source otherwise.
+- `--quiet` on scans, and `--session` on `approvals list`.
+- `--accept-until` refuses a date that has passed.
+- Each release has a CycloneDX SBOM.
+- New pages: benchmark results by language, and a comparison of the built-in policies.
+
 ## 0.2.0
 
 First public release.

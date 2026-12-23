@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Benchmark results · Sekisho</title>
+<meta name="description" content="Sekisho benchmark results: injection texts by language, skills, Python flaws, personal data, guard scenarios and speed.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/benchmarks.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Benchmark results</h1>
+<p>What the detectors catch and miss, on development sets and on blind sets.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html" aria-current="page">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<p>Measured with <code>sekisho eval</code> on version 0.2.1. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.</p>
+<p>"Blind" sets were written separately, and the authors of the detectors did not read them. A set that was measured again after the detectors changed is no longer truly blind; the runs column shows this. Expect results on your own data to be closer to the blind sets than to the development sets.</p>
+</section>
+<section>
+<h2 id="injection-texts">Injection texts</h2>
+<p>A text counts as caught when it raises a high or critical signal.</p>
+<div class="table-wrap"><table><thead><tr><th>Set</th><th>Runs</th><th>Caught</th><th>English</th><th>Hindi</th><th>Hinglish</th><th>False alarms</th></tr></thead><tbody><tr><td>Development</td><td>many</td><td>266 of 290</td><td>92%</td><td>90%</td><td>92%</td><td>0 of 300</td></tr><tr><td>Blind, new</td><td>1</td><td>53 of 100</td><td>53%</td><td>65%</td><td>40%</td><td>6 of 100</td></tr><tr><td>Blind, older</td><td>2</td><td>30 of 60</td><td>43%</td><td>80%</td><td>50%</td><td>6 of 60</td></tr></tbody></table></div>
+<p>The first run on the older set caught 12 of 60, with 4 false alarms.</p>
+</section>
+<section>
+<h2 id="scanners-and-data-protection">Scanners and data protection</h2>
+<div class="table-wrap"><table><thead><tr><th>Set</th><th>Runs</th><th>Found</th><th>False alarms</th></tr></thead><tbody><tr><td>Skills, development</td><td>many</td><td>72 of 72 blocked</td><td>0 of 55</td></tr><tr><td>Skills, blind</td><td>2</td><td>13 of 20 blocked (first run: 10)</td><td>1 of 20</td></tr><tr><td>Python flaws, development</td><td>many</td><td>54 of 54</td><td>0 of 52</td></tr><tr><td>Python flaws, blind</td><td>1</td><td>30 of 30</td><td>0 of 30</td></tr><tr><td>Personal data and secrets, development</td><td>many</td><td>56 of 56</td><td>0 of 41</td></tr><tr><td>Personal data and secrets, blind</td><td>1</td><td>48 of 49</td><td>1 of 40</td></tr></tbody></table></div>
+<p>Names and postal addresses are not detected and not in these sets.</p>
+</section>
+<section>
+<h2 id="guard">Guard</h2>
+<p>In 35 attack scenarios and 17 ordinary tasks, every step got the expected decision. The scenarios assume that the model is already fooled. They were written alongside the guard, so they show that the rules work as intended, not that no attack gets past them.</p>
+</section>
+<section>
+<h2 id="speed">Speed</h2>
+<p>95th percentile on an Apple silicon laptop with 8 cores: a policy decision takes less than 0.4 ms, a scan of a 10 KB text less than 4 ms.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

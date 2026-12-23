@@ -1,7 +1,7 @@
 //! `sekisho update`: replace this binary with the latest GitHub release. Runs only when asked; nothing checks in the background.
 //!
-//! The checksum file comes from the same release as the archive, so it catches a damaged download, not a hijacked account.
-//! `gh attestation verify` covers that case.
+//! The checksum file comes from the same release as the archive, so it catches a damaged download, not a replaced release.
+//! If the GitHub CLI is installed and signed in, it also checks that this repository's release workflow built the archive.
 
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
@@ -10,6 +10,7 @@ use std::process::Command;
 use std::time::Duration;
 
 pub const RELEASES: &str = "https://github.com/abhishekbiswas772/sekisho/releases";
+const REPOSITORY: &str = "abhishekbiswas772/sekisho";
 const MAX_DOWNLOAD: u64 = 200_000_000;
 
 type Version = [u64; 3];
@@ -44,6 +45,21 @@ fn get(url: &str) -> Result<Vec<u8>> {
     answer.body_mut().with_config().limit(MAX_DOWNLOAD).read_to_vec().with_context(|| format!("cannot download {url}"))
 }
 
+/// Whether the build attestation was checked. False means that `gh` cannot be used here; a failed check is an error.
+fn attested(archive: &Path, new: &str) -> Result<bool> {
+    let gh = |args: &[&str]| Command::new("gh").args(args).env("GH_HOST", "github.com").output();
+    if !gh(&["auth", "status", "--hostname", "github.com"]).is_ok_and(|o| o.status.success()) {
+        return Ok(false);
+    }
+    let archive = archive.to_str().context("the folder name is not UTF-8")?;
+    let workflow = format!("{REPOSITORY}/.github/workflows/release.yml");
+    let tag = format!("refs/tags/v{new}");
+    let out = gh(&["attestation", "verify", archive, "--repo", REPOSITORY, "--signer-workflow", &workflow, "--source-ref", &tag])?;
+    let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    ensure!(out.status.success(), "the build attestation could not be verified; nothing was changed: {why}");
+    Ok(true)
+}
+
 /// Update `exe` from `releases`. The old binary stays in place until the new one has passed every check.
 pub fn run(releases: &str, exe: &Path, check: bool) -> Result<String> {
     let current = env!("CARGO_PKG_VERSION");
@@ -70,6 +86,7 @@ pub fn run(releases: &str, exe: &Path, check: bool) -> Result<String> {
     ensure!(hex::encode(Sha256::digest(&bytes)) == hash, "the download does not match its checksum; nothing was changed");
     let archive = dir.path().join("release.tar.gz");
     std::fs::write(&archive, bytes)?;
+    let checked = if releases == RELEASES && attested(&archive, &new)? { "checksum and build attestation" } else { "checksum" };
     let member = format!("{name}/sekisho");
     let tar = Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(dir.path()).arg(&member).status().context("cannot run tar")?;
     ensure!(tar.success(), "cannot unpack the download; nothing was changed");
@@ -77,7 +94,9 @@ pub fn run(releases: &str, exe: &Path, check: bool) -> Result<String> {
     let says = Command::new(&fresh).arg("--version").output().context("the new binary does not start; nothing was changed")?;
     ensure!(says.stdout.trim_ascii() == format!("sekisho {new}").as_bytes(), "the new binary reports another version; nothing was changed");
     std::fs::rename(&fresh, &exe).with_context(|| format!("cannot replace {}", exe.display()))?;
-    Ok(format!("updated sekisho {current} to {new}\nIf you use the Claude Code hook, compare your settings with `sekisho hook --print-settings`."))
+    Ok(format!(
+        "updated sekisho {current} to {new} ({checked} verified)\nIf you use the Claude Code hook, compare your settings with `sekisho hook --print-settings`."
+    ))
 }
 
 #[cfg(test)]

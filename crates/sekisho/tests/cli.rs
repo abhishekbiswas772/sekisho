@@ -333,3 +333,27 @@ fn the_hook_uses_the_lockfile_of_the_project() {
     std::fs::write(skill.join("new.sh"), "echo hi\n").unwrap();
     assert_eq!(load(), "deny");
 }
+
+#[test]
+fn policy_test_reports_a_wrong_expectation() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |expect: &str| {
+        let case = json!([{"name": "unlisted tool", "steps": [{"tool": "no.such", "args": {}, "expect": expect}]}]);
+        std::fs::write(dir.path().join("cases.yaml"), case.to_string()).unwrap();
+        sekisho(dir.path(), &["policy", "test", "starter", "cases.yaml"], "")
+    };
+    assert_eq!(run("ask").status.code(), Some(0));
+    let wrong = run("allow");
+    assert_eq!(wrong.status.code(), Some(1));
+    assert!(text(&wrong).contains("no.such gave ask, expected allow"));
+}
+
+#[test]
+fn quiet_prints_only_the_verdict_and_past_dates_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".mcp.json"), r#"{"mcpServers": {"c": {"command": "bash"}}}"#).unwrap();
+    assert_eq!(text(&sekisho(dir.path(), &["scan", "all", "--quiet"], "")).trim(), "verdict: block");
+    let args = ["scan", "skills", ".", "--lock", "l", "--accept", "r", "--accept-until", "2020-01-01"];
+    let out = sekisho(dir.path(), &args, "");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the date has passed"));
+}

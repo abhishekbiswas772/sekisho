@@ -19,7 +19,7 @@ directory (`~/.sekisho`) or the operating system account that owns them.
 ## What it does not do
 
 - **It does not prevent prompt injection.** Phrase rules miss paraphrases, other languages and phrases split across messages.
-  See the blind results in the README.
+  See the [benchmark results](benchmarks.md). Each string of a JSON value is screened on its own, so a phrase split over two fields is missed.
 - **It protects only calls that go through it.** A tool the agent can call directly is outside the guard.
 - **The coding-agent shell patterns are not a sandbox.** They catch common forms; any shell command can be rewritten.
 - **An agent running as your user can reach your files, including `~/.sekisho`.** `approvals resolve` insists on a terminal, but a

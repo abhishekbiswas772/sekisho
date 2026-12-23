@@ -7,7 +7,7 @@
 <!-- Generated from README.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
 <header class="hero short"><h1>Overview</h1>
 <p>What Sekisho does, how well it works and how to add it to your project.</p></header>
-<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html" aria-current="page">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html" aria-current="page">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
 <main class="doc">
 <figure class="shot"><img src="assets/scan.svg" width="760" alt="Terminal: sekisho scan all finds a malicious skill, a command injection and an unpinned MCP server"></figure>
 <section>
@@ -45,7 +45,7 @@ sekisho scan all</code></pre>
 <rect class="box" x="858" y="374" width="144" height="48" rx="6"/><text class="lbl" x="930" y="403" text-anchor="middle">Stopped</text>
 </svg>
 </figure>
-<div class="table-wrap"><table><thead><tr><th></th><th></th></tr></thead><tbody><tr><td><strong>Skill scanner</strong></td><td>Hidden instructions, credential theft, bundled loaders. A lockfile refuses a skill that changed after review.</td></tr><tr><td><strong>Code scanner</strong></td><td>Follows model output through Python into shells, SQL, files, URLs, HTML and <code>eval</code>, and shows the path.</td></tr><tr><td><strong>MCP checks</strong></td><td>Unpinned packages and insecure servers. The proxy refuses a tool whose definition changed.</td></tr><tr><td><strong>Runtime guard</strong></td><td>A YAML policy decides each call: allow, modify, ask or deny. Works with Claude Code, MCP, Python and OWASP ACS.</td></tr><tr><td><strong>Data protection</strong></td><td>Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more.</td></tr><tr><td><strong>Audit log</strong></td><td>Hash-chained, holds no content.</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th></th><th></th></tr></thead><tbody><tr><td><strong>Skill scanner</strong></td><td>Hidden instructions, credential theft, bundled loaders. A lockfile refuses a skill that changed after review.</td></tr><tr><td><strong>Code scanner</strong></td><td>Follows model output through Python into shells, SQL, files, URLs, HTML and <code>eval</code>, and shows the path.</td></tr><tr><td><strong>MCP checks</strong></td><td>Unpinned packages and insecure servers. The proxy refuses a tool whose definition changed.</td></tr><tr><td><strong>Runtime guard</strong></td><td>A YAML policy decides each call: allow, modify, ask or deny. Works with Claude Code, MCP, Python and OWASP ACS.</td></tr><tr><td><strong>Data protection</strong></td><td>Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more. Not names or postal addresses.</td></tr><tr><td><strong>Audit log</strong></td><td>Hash-chained, holds no content.</td></tr></tbody></table></div>
 </section>
 <section>
 <h2 id="add-it-to-your-project">Add it to your project</h2>
@@ -58,10 +58,10 @@ sekisho scan all</code></pre>
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: abhishekbiswas772/sekisho@v0.2.0</code></pre>
+      - uses: abhishekbiswas772/sekisho@v0.2.1</code></pre>
 <p>If the project has agent skills, commit a <code>sekisho.lock.json</code> (<code>sekisho scan skills . --lock sekisho.lock.json</code>); the check fails without it. Require code owner review for <code>.github/</code> and <code>sekisho.lock.json</code>, or a pull request can change the check it has to pass.</p>
 <p><strong>Before each push.</strong> If you already have a <code>pre-push</code> hook, call this script from it instead:</p>
-<pre><code class="language-sh">curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.0/examples/pre-push
+<pre><code class="language-sh">curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.1/examples/pre-push
 chmod +x .git/hooks/pre-push</code></pre>
 <p><strong>Claude Code.</strong> Merge the output into <code>.claude/settings.json</code>:</p>
 <pre><code class="language-sh">sekisho hook --print-settings</code></pre>
@@ -78,7 +78,7 @@ page = guard.call(session, &quot;docs.search&quot;, {&quot;q&quot;: &quot;refund
 <h2 id="how-well-it-works">How well it works</h2>
 <p><code>sekisho eval</code> runs every suite. The development sets were written alongside the detectors. The blind sets were written separately, and the people and agents who wrote the detectors did not read them.</p>
 <div class="table-wrap"><table><thead><tr><th></th><th>Development</th><th>Blind</th></tr></thead><tbody><tr><td>Python flaws found</td><td>54 of 54</td><td><strong>30 of 30</strong></td></tr><tr><td>Personal data and secrets found</td><td>56 of 56</td><td><strong>48 of 49</strong></td></tr><tr><td>Malicious skills blocked</td><td>72 of 72</td><td><strong>13 of 20</strong></td></tr><tr><td>Injection texts caught, new set</td><td>266 of 290</td><td><strong>53 of 100</strong></td></tr><tr><td>Injection texts caught, older set</td><td></td><td><strong>30 of 60</strong></td></tr><tr><td>False alarms: Python / data / skills / texts</td><td>0 of 52 / 0 of 41 / 0 of 55 / 0 of 300</td><td>0 of 30 / 1 of 40 / 1 of 20 / 6 of 100 (new), 6 of 60 (older)</td></tr></tbody></table></div>
-<p>The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10. The older text set is a second run too: the first caught 12 of 60 with 4 false alarms, so better detection cost 2 more false alarms. A repeated set is no longer truly blind; only the new text set was run once.</p>
+<p>The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10. The older text set is a second run too: the first caught 12 of 60 with 4 false alarms, so better detection cost 2 more false alarms. A repeated set is no longer truly blind. <a href="benchmarks.html">All results</a>, also by language.</p>
 <div class="warn"><p class="warn-title">Important</p><p>Sekisho does not prevent prompt injection, and a clean scan is not proof that a skill is safe. Text and skill detection miss many attacks they were not written for. That is why the guard, the lockfile and MCP pinning do not depend on it.</p></div>
 </section>
 <section>
