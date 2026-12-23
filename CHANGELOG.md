@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0
+
+- Hooks for Codex, Cursor, Gemini CLI and OpenCode: `sekisho hook --agent NAME`. Only OpenCode was tested in the live tool.
+- `sekisho init` adds a policy, the pull request workflow and the pre-push hook to a project. It never replaces a file.
+- Baselines: `scan all --write-baseline FILE` and `--baseline FILE`, so that only new findings count.
+- Limits for a session: steps, calls per minute, repeated calls and spending.
+- `sekisho pause` for one tool or for a set time.
+- Canary tokens: `sekisho canary new`. A tool call that carries one is denied.
+- Policy packs: `support-agent`, `data-analyst` and `mcp-client`.
+- `sekisho audit export` and `audit check`: signed evidence that can be verified on another machine.
+- Signed policies: `sekisho policy sign`, and `--policy-key` to require the signer.
+- `sekisho inventory` lists skills, MCP servers and model SDKs as a CycloneDX file.
+- Writes to an agent's memory need approval once the session has seen untrusted content.
+- The Guardian serves all ACS v0.1.0 session, compaction, subagent and skill hooks.
+- TypeScript and JavaScript are scanned for model output that reaches dangerous code.
+- Names and postal addresses can be redacted. Off unless a policy names them.
+
+The state directory of 0.2 keeps working.
+
 ## 0.2.1
 
 - `sekisho policy test POLICY CASES.yaml` runs scripted scenarios against your policy.
