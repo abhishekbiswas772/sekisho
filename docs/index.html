@@ -2,32 +2,8 @@
 <html lang="en"><head><meta charset="utf-8"><title>Sekisho developer guide</title>
 <meta name="claude:search" content="Developer documentation for Sekisho, a local command-line tool that scans agent skills, MCP configs and Python LLM code, and guards agent tool calls. Covers install, pre-push hook, pull request gate, Claude Code hook, MCP proxy, Python SDK, policy files, Jev triage and measured limits. A plain docs page with a section list and copyable commands.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#eceaf4);--soft:light-dark(#5a5864,#a5a3b8);--line:light-dark(#d9d9e0,#2c2e42);--code:light-dark(#f3f3f7,#171928);--blue:light-dark(#1d2bd8,#9aa4ff)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:72px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:Spectral,"Iowan Old Style",Palatino,Georgia,serif;font-weight:500;line-height:1.1;text-wrap:balance}
-h1{font-size:clamp(34px,6vw,52px);margin:0 0 16px}h2{font-size:32px;margin:0 0 14px}h3{font-size:21px;margin:30px 0 8px}
-p,li{max-width:68ch}a{color:var(--blue)}
-.hero{background:#1d2bd8;color:#fff;padding:clamp(32px,6vw,72px) max(5vw,16px)}
-.hero>*,main,nav div{max-width:1080px;margin-inline:auto}.hero p{font-size:18px;margin-block:0 28px}.hero p,.hero h1{max-width:1080px}
-.path{list-style:none;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:3px solid #fff}
-.path li{padding:22px 18px 0 0;position:relative}.path li::before{content:"";position:absolute;top:-10px;left:0;width:17px;height:17px;border-radius:50%;background:#fff}
-.path b{display:block;font:500 21px/1.2 Spectral,"Iowan Old Style",Palatino,Georgia,serif}.path a{color:#fff}.path span{display:block;font-size:15px;margin:4px 0 6px}
-nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:1;padding-inline:max(5vw,16px)}
-nav div{display:flex;gap:22px;overflow-x:auto}nav a{flex:none;padding:12px 0;text-decoration:none;font-size:15px}
-main{padding:0 max(5vw,16px)}@media(min-width:1200px){main{padding-inline:0}}
-section{padding-block:44px;border-bottom:1px solid var(--line)}
-pre{background:var(--code);padding:16px;margin:0;overflow-x:auto;font-size:14px;line-height:1.5;border-radius:4px}
-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere}pre code{font-size:1em;overflow-wrap:normal}
-.box{margin:12px 0 18px}.box button{display:block;margin:0 0 4px auto;min-height:44px;padding:0 14px;font:inherit;font-size:14px;color:var(--blue);background:none;border:0;cursor:pointer}
-:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--line)}th{color:var(--soft);font-weight:500}
-.warn{border:1px solid var(--blue);padding:14px 18px;border-radius:4px}
-@media(max-width:640px){.path{grid-template-columns:1fr;border-top:0;border-left:3px solid #fff;margin-left:8px}.path li{padding:0 0 18px 22px}.path li::before{top:4px;left:-10px}table{font-size:14px}}
-</style></head><body>
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
 <header class="hero"><h1>Sekisho developer guide</h1>
 <p>Sekisho checks agent skills, MCP servers and Python code for injection risks, then limits what a fooled agent can do. It runs on your machine and sends nothing out by default.</p>
 <ol class="path">
@@ -35,7 +11,7 @@ table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;v
 <li><b>Push</b><span>A git hook checks the pushed commits.</span><a href="#push">Pre-push hook</a></li>
 <li><b>Merge</b><span>A required check blocks the pull request.</span><a href="#merge">PR gate</a></li>
 <li><b>Run the agent</b><span>Policy decides every tool call.</span><a href="#runtime">Runtime guard</a></li></ol></header>
-<nav aria-label="Sections"><div><a href="#start">Start</a><a href="#scan">Scan</a><a href="#push">Pre-push</a><a href="#merge">PR gate</a><a href="#runtime">Runtime</a><a href="#python">Python</a><a href="#policy">Policy</a><a href="#jev">Jev</a><a href="#limits">Limits</a></div></nav>
+<nav aria-label="Sections"><div><a href="#start">Start</a><a href="#scan">Scan</a><a href="#push">Pre-push</a><a href="#merge">PR gate</a><a href="#runtime">Runtime</a><a href="#python">Python</a><a href="#policy">Policy</a><a href="#jev">Jev</a><a href="#limits">Limits</a><a href="#docs">All docs</a></div></nav>
 <main>
 <section id="start"><h2>Install it and scan something</h2>
 <p>You need Linux or macOS, and Rust 1.100 or later:</p>
@@ -137,7 +113,7 @@ tools:
   - {name: shell, side_effect: execute, action: deny}</code></pre>
 <pre><code>sekisho policy validate policy.yaml
 echo '{"tool": "shell", "args": {}}' | sekisho policy explain policy.yaml</code></pre>
-<p>Checks only make a decision stricter: allow, modify, ask, deny. When untrusted content and sensitive data are both in a session, consequential actions ask a person. All keys are in <a href="https://github.com/abhishekbiswas772/sekisho/blob/main/docs/policy.md">the policy reference</a>.</p></section>
+<p>Checks only make a decision stricter: allow, modify, ask, deny. When untrusted content and sensitive data are both in a session, consequential actions ask a person. All keys are in <a href="policy.html">the policy reference</a>.</p></section>
 
 <section id="jev"><h2>Optional: Jev for the review queue</h2>
 <p class="warn">This sends data out. Jev is a hosted TypeSafe API. For each ambiguous finding, Sekisho sends the rule, category, severity, confidence and redacted message to <code>api.typesafe.ai</code>. Paths, evidence and code stay local. Names are not detected by redaction.</p>
@@ -161,8 +137,20 @@ sekisho triage report.json --send-to-typesafe   # asks jev-1.16.0</code></pre>
 <ul><li>Sekisho does not prevent prompt injection. The policy limits what a fooled model can do, and it holds without any detector.</li>
 <li>A clean skill scan is not proof of safety. Read a skill before you lock it.</li>
 <li>Only calls that pass through the guard are protected.</li><li>The code scan covers Python only.</li></ul>
-<p>The full list is in <a href="https://github.com/abhishekbiswas772/sekisho/blob/main/docs/threat-model.md">the threat model</a>.</p></section>
+<p>The full list is in <a href="threat-model.html">the threat model</a>.</p></section>
+
+<section id="docs"><h2>All documentation</h2>
+<p>Reference pages and project documents, each on its own page:</p>
+<ul class="docs">
+<li><a href="overview.html"><b>Overview</b></a><span>What Sekisho does, how well it works, privacy and quick start.</span></li>
+<li><a href="policy.html"><b>Policy reference</b></a><span>Top-level keys, tools, argument constraints and how to explain a decision.</span></li>
+<li><a href="threat-model.html"><b>Threat model and limits</b></a><span>What Sekisho assumes, what holds without a detector, and what it does not do.</span></li>
+<li><a href="changelog.html"><b>Changelog</b></a><span>Release notes for each version.</span></li>
+<li><a href="contributing.html"><b>Contributing</b></a><span>Build, test and send changes; release steps.</span></li>
+<li><a href="security.html"><b>Security</b></a><span>How to report a vulnerability and what is in scope.</span></li>
+</ul></section>
 </main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
 <script>
 for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
 b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
