@@ -489,3 +489,80 @@ fn time_is_bounded() {
         assert!(took < limit, "{took:?} for {:?}", text.chars().take(24).collect::<String>());
     }
 }
+
+fn people(text: &str) -> Vec<(Entity, &str)> {
+    find_people(text).iter().map(|s| (s.entity.unwrap(), &text[s.span.unwrap().0..s.span.unwrap().1])).collect()
+}
+
+#[test]
+fn names_and_addresses_need_a_strong_cue() {
+    use Entity::{PersonName, PostalAddress};
+    for (text, want) in [
+        ("customer_name: Priya Sharma, vip", (PersonName, "Priya Sharma")),
+        ("Ask Dr. Rao about it", (PersonName, "Rao")),
+        ("Ask Mr Dev Rao Monday", (PersonName, "Dev Rao")),
+        ("मेरा नाम अमित गुप्ता है", (PersonName, "अमित गुप्ता")),
+        ("Ship to Flat 12B, MG Road, Bengaluru 560001 today", (PostalAddress, "Flat 12B, MG Road, Bengaluru 560001")),
+        ("Address: 18 Church Street,\nKochi 682001", (PostalAddress, "18 Church Street,\nKochi 682001")),
+        ("at 742 Maple Street, Springfield, IL 62704.", (PostalAddress, "742 Maple Street, Springfield, IL 62704")),
+    ] {
+        assert_eq!(people(text), [want], "{text}");
+        assert!(find_entities(text).iter().all(|s| !s.entity.unwrap().is_guess()), "{text}");
+    }
+    let two = "Flat 1, MG Road, Pune 411001\nFlat 2, FC Road, Pune 411004";
+    assert_eq!(people(two).len(), 2);
+}
+
+#[test]
+fn labelled_names_and_addresses_match_the_development_cases() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        text: String,
+        entities: Vec<Entity>,
+    }
+    let cases = include_str!("../../../benchmarks/names.jsonl").lines().map(|line| serde_json::from_str::<Case>(line).unwrap());
+    let wrong: Vec<_> = cases.filter(|c| people(&c.text).iter().map(|(e, _)| *e).ne(c.entities.iter().copied())).map(|c| c.text).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn people_spans_are_valid_and_fast_on_hostile_text() {
+    let parts = [
+        "name: ",
+        "Dr. ",
+        "O'",
+        "K.",
+        "नाम: ",
+        "श्री ",
+        "ab",
+        "Ab ",
+        "है",
+        "\u{301}",
+        "ﬁ",
+        "Flat 1",
+        " Road",
+        "560001",
+        ", IL 62704",
+        "9 Elm St ",
+        "\n",
+        "\"",
+        "पता:",
+        "१",
+    ];
+    let mut seed = 7u64;
+    for _ in 0..3000 {
+        let mut text = String::new();
+        for _ in 0..30 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            text.push_str(parts[(seed >> 33) as usize % parts.len()]);
+        }
+        let found = people(&text);
+        assert!(found.iter().all(|(_, value)| !value.is_empty()), "{text:?}");
+        redact(&text, &find_people(&text));
+    }
+    for part in parts {
+        let start = Instant::now();
+        find_people(&part.repeat(200_000 / part.len()));
+        assert!(start.elapsed() < Duration::from_secs(20), "{part:?} took {:?}", start.elapsed());
+    }
+}
