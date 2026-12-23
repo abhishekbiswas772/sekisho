@@ -28,8 +28,10 @@ The first run on the older set caught 12 of 60, with 4 false alarms.
 | Python flaws, blind | 1 | 30 of 30 | 0 of 30 |
 | Personal data and secrets, development | many | 56 of 56 | 0 of 41 |
 | Personal data and secrets, blind | 1 | 48 of 49 | 1 of 40 |
+| TypeScript and JavaScript flaws, development | many | 47 of 47 | 0 of 48 |
+| Names and postal addresses, development | many | 32 of 32 | 0 of 37 |
 
-Names and postal addresses are not in these sets.
+There is no blind set for the last two yet.
 
 ## Guard
 

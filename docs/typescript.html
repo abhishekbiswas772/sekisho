@@ -27,7 +27,7 @@ sekisho scan all            # includes JavaScript and TypeScript</code></pre>
 <section>
 <h2 id="files-that-are-left-out">Files that are left out</h2>
 <p><code>node_modules</code>, build output and tool caches are left out, as in the Python scan. Minified and bundled files are also left out, because their sources are normally elsewhere and most repositories hold some. Each one is listed as an "info" finding, which does not fail the scan. A file can be made to look minified on purpose, so use <code>--no-skip</code> in a gate for code you do not trust. It reads these files too.</p>
-<p>A file that does not parse, is too large, is nested too deeply or keeps the parser busy for more than 20 seconds gives an "incomplete" finding. With no worse finding, the scan then ends with exit code 3.</p>
+<p>A file that does not parse, is too large, is nested too deeply or keeps the parser busy for more than 20 seconds gives an "incomplete" finding. So does code whose calls are too tangled to follow to the end: the source of <code>npm</code> itself is one example, although it calls no model. With no worse finding, the scan then ends with exit code 3.</p>
 </section>
 <section>
 <h2 id="accepting-a-finding">Accepting a finding</h2>
