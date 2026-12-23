@@ -7,7 +7,7 @@ use crate::value::{long_numbers, map_values, out_of_range, strings, too_deep};
 use regex::Regex;
 use sekisho_core::Severity;
 use sekisho_core::canon::sha256_hex;
-use sekisho_core::sense::{Channel, Entity, Signal, decoded_segments, find_entities, normalize, redact, scan, strip_control, strip_hidden};
+use sekisho_core::sense::{Channel, Entity, Signal, decoded_segments, find_entities, find_people, normalize, redact, scan, strip_control, strip_hidden};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -448,8 +448,21 @@ impl Policy {
             return invalid("approval_ttl_seconds must be 1 to 86400");
         }
         let default = raw.data.get("default").copied().unwrap_or(DataAction::Redact);
-        let mut rules: BTreeMap<Entity, DataAction> =
-            Entity::ALL.into_iter().map(|e| (e, if e == Entity::Secret { DataAction::Block } else { default })).collect();
+        let mut rules: BTreeMap<Entity, DataAction> = Entity::ALL
+            .into_iter()
+            .map(|e| {
+                (
+                    e,
+                    if e == Entity::Secret {
+                        DataAction::Block
+                    } else if e.is_guess() {
+                        DataAction::Allow
+                    } else {
+                        default
+                    },
+                )
+            })
+            .collect();
         for (key, action) in raw.data.iter().filter(|(key, _)| *key != "default") {
             let entity = Entity::deserialize(Value::from(key.as_str())).map_err(|e| PolicyError(format!("data: {e}")))?;
             rules.insert(entity, *action);
@@ -520,6 +533,15 @@ impl Policy {
     /// Whether policy treats this signal as sensitive data.
     pub(crate) fn sensitive(&self, signal: &Signal) -> bool {
         signal.entity.is_some_and(|e| self.data_action(e) != DataAction::Allow)
+    }
+
+    /// `find_entities`, and names and addresses if policy acts on them.
+    fn entities(&self, text: &str) -> Vec<Signal> {
+        let mut found = find_entities(text);
+        if Entity::ALL.into_iter().any(|e| e.is_guess() && self.data_action(e) != DataAction::Allow) {
+            found.extend(find_people(text));
+        }
+        found
     }
 
     // --- actions ---
@@ -677,7 +699,7 @@ impl Policy {
             let found: BTreeSet<_> = signals.iter().filter(|s| applies(s)).filter_map(|s| s.entity).filter(|e| self.data_action(*e) == wanted).collect();
             found.into_iter().map(Entity::as_str).collect::<Vec<_>>().join(", ")
         };
-        let mut found = entities_in(&d.value);
+        let mut found = self.entities_in(&d.value);
         found.retain(applies);
         if tool.side_effect != SideEffect::Read && strings(&d.value).iter().any(|t| scan(t, Channel::ModelOutput).iter().any(|s| s.category == "incomplete")) {
             d.tighten(Disposition::Ask, "incomplete: an argument could not be inspected in full");
@@ -692,12 +714,12 @@ impl Policy {
                 d.tighten(Disposition::Deny, format!("data_policy: {blocked} may not leave through {}", tool.name));
             } else if !redacted.is_empty() {
                 d.value = map_values(&d.value, &mut |text| {
-                    let hide: Vec<_> = find_entities(text).into_iter().filter(applies).collect();
+                    let hide: Vec<_> = self.entities(text).into_iter().filter(applies).collect();
                     redact(text, &hide)
                 });
                 d.tighten(Disposition::Modify, format!("data_policy: redacted {redacted}"));
                 // Values that were encoded, split by hidden characters or used as keys are still there.
-                let left = names(&entities_in(&d.value), DataAction::Redact);
+                let left = names(&self.entities_in(&d.value), DataAction::Redact);
                 if !left.is_empty() {
                     d.tighten(Disposition::Ask, format!("data_policy: {left} could not be redacted"));
                 }
@@ -735,7 +757,7 @@ impl Policy {
         if cleaned != text {
             d.tighten(Disposition::Modify, "hidden_text: removed invisible or control characters");
         }
-        let entities = find_entities(&cleaned);
+        let entities = self.entities(&cleaned);
         let hide: Vec<_> = entities.iter().filter(|s| self.sensitive(s)).cloned().collect();
         if !hide.is_empty() {
             let names: BTreeSet<_> = hide.iter().filter_map(|s| s.entity).map(Entity::as_str).collect();
@@ -746,22 +768,22 @@ impl Policy {
         d.signals = threats;
         d
     }
-}
 
-/// Secrets and PII in every string and long number, keys included, also when encoded or split by hidden characters.
-fn entities_in(value: &Value) -> Vec<Signal> {
-    let mut out = Vec::new();
-    let numbers = long_numbers(value);
-    for text in strings(value).into_iter().chain(numbers.iter().map(String::as_str)) {
-        let plain = find_entities(text);
-        let seen: BTreeSet<_> = plain.iter().map(|s| s.entity).collect();
-        // `%40` is the one escape a normal URL needs to carry an address, and too few for the decoder to act on.
-        let copies = [normalize(text), text.replace("%40", "@")].into_iter().chain(decoded_segments(text).into_iter().map(|(_, t)| t));
-        let hidden = copies.flat_map(|t| find_entities(&t)).filter(|s| !seen.contains(&s.entity)).map(|s| Signal { span: None, ..s });
-        out.extend(hidden);
-        out.extend(plain);
+    /// Secrets and PII in every string and long number, keys included, also when encoded or split by hidden characters.
+    fn entities_in(&self, value: &Value) -> Vec<Signal> {
+        let mut out = Vec::new();
+        let numbers = long_numbers(value);
+        for text in strings(value).into_iter().chain(numbers.iter().map(String::as_str)) {
+            let plain = self.entities(text);
+            let seen: BTreeSet<_> = plain.iter().map(|s| s.entity).collect();
+            // `%40` is the one escape a normal URL needs to carry an address, and too few for the decoder to act on.
+            let copies = [normalize(text), text.replace("%40", "@")].into_iter().chain(decoded_segments(text).into_iter().map(|(_, t)| t));
+            let hidden = copies.flat_map(|t| self.entities(&t)).filter(|s| !seen.contains(&s.entity)).map(|s| Signal { span: None, ..s });
+            out.extend(hidden);
+            out.extend(plain);
+        }
+        out
     }
-    out
 }
 
 fn string_list(value: &Value) -> Result<Vec<String>, Refusal> {
@@ -905,6 +927,31 @@ mod tests {
         for v in bad {
             assert_eq!(run(p, "t", json!({"a": v})).disposition, Deny, "{v}");
         }
+    }
+
+    #[test]
+    fn names_and_addresses_stay_off_until_a_policy_names_them() {
+        let text = "customer_name: Priya Sharma, 742 Maple Street, Springfield, IL 62704";
+        let policy = |data: &str| {
+            let tool = "tools: [{name: mail, side_effect: external_comm, action: allow, args: {body: {type: text}}}]";
+            load(&format!("version: 1\n{data}\n{tool}\n")).unwrap()
+        };
+        for off in ["", "data: {default: redact}", "data: {default: block}"] {
+            let p = policy(off);
+            assert_eq!(p.inspect(text, Channel::ToolResult).value, text, "{off}");
+            assert_eq!(run(&p, "mail", json!({"body": text})).disposition, Allow, "{off}");
+        }
+        for builtin in ["starter", "coding-agent"] {
+            assert_eq!(Policy::load(builtin).unwrap().inspect(text, Channel::ToolResult).value, text, "{builtin}");
+        }
+        let p = policy("data: {person_name: redact, postal_address: redact}");
+        let hidden = "customer_name: [REDACTED_PERSON_NAME], [REDACTED_POSTAL_ADDRESS]";
+        assert_eq!(p.inspect(text, Channel::ToolResult).value, hidden);
+        let d = run(&p, "mail", json!({"body": text}));
+        assert_eq!((d.disposition, &d.value["body"]), (Modify, &json!(hidden)));
+        // Hidden characters do not carry a name past the check.
+        assert!(run(&p, "mail", json!({"body": "customer_name: Pri\u{200b}ya Sharma"})).disposition >= Modify);
+        assert_eq!(run(&policy("data: {person_name: block}"), "mail", json!({"body": text})).disposition, Deny);
     }
 
     #[test]
