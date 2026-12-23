@@ -320,8 +320,14 @@ fn web_code_sql_mail_edges() {
 
 #[test]
 fn a_suppression_needs_an_owner_and_a_date_ahead() {
-    let with = |comment: &str| found(&format!("def f(q):\n    x = ask(q)\n    os.system(x)  {comment}\n")).len();
-    assert_eq!(with("# sekisho: ignore[SEK-P2X-CMD-001] owner=ana until=9999-01-01"), 0);
+    let with = |comment: &str| scan(&[("app.py", &format!("{ASK}def f(q):\n    x = ask(q)\n    os.system(x)  {comment}\n"))]).remove(0);
+    let day = |ahead| time::OffsetDateTime::now_utc().date() + time::Duration::days(ahead);
+    let until = |ahead| with(&format!("# sekisho: ignore[SEK-P2X-CMD-001] owner=ana until={}", day(ahead)));
+    let kept = until(179);
+    assert_eq!((kept.rule, kept.severity, kept.incomplete), ("SEK-P2X-CMD-001", Severity::Low, false));
+    assert!(kept.message.contains(&format!("suppressed by ana until {}", day(179))), "{}", kept.message);
+    let refused = until(182);
+    assert!(refused.severity == Severity::High && refused.message.contains("refused"), "{refused:?}");
     for comment in [
         "",
         "# sekisho: ignore[SEK-P2X-CMD-001]",
@@ -331,8 +337,9 @@ fn a_suppression_needs_an_owner_and_a_date_ahead() {
         "# sekisho: ignore[SEK-P2X-SQL-001] owner=ana until=9999-01-01",
         "# sekisho: ignore[SEK-P2X-CMD-001] owner=ana until=9999-13-01",
         "# sekisho: ignore owner=ana until=9999-01-01",
+        "# sekisho: ignore[SEK-P2X-CMD-001] owner=ana until=9999-12-31",
     ] {
-        assert_eq!(with(comment), 1, "{comment}");
+        assert_eq!(with(comment).severity, Severity::High, "{comment}");
     }
 }
 

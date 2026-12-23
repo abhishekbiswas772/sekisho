@@ -6,6 +6,9 @@ Check a file with `sekisho policy validate policy.yaml`. Built-in policies are n
 Every check can only make a decision stricter: `allow` < `modify` < `ask` < `deny`. No detector and no model can loosen one.
 Only a person can turn one `ask` into one execution.
 
+An approval covers the exact action and the reasons that were shown. If a new reason arises, for example because the trifecta rule now applies,
+the action needs a new approval. A rejection holds for the action whatever the reasons.
+
 ## Top level
 
 | Key | Default | Meaning |
@@ -13,7 +16,7 @@ Only a person can turn one `ask` into one execution.
 | `version` | required | Always `1` |
 | `unknown_tool` | `ask` | Decision for a tool that is not listed: `ask` or `deny` |
 | `trifecta` | `ask` | Decision when untrusted content, sensitive data and a consequential action meet in one session |
-| `protected_action` | `deny` | Decision for a write to files that steer agents or shells (`CLAUDE.md`, `.zshrc`, `.git/hooks/`, ...) |
+| `protected_action` | `deny` | Decision for a write to files that steer agents, editors or shells (`CLAUDE.md`, `.zshrc`, `.git/hooks/`, `.vscode/tasks.json`, `.npmrc`, ...), to the lockfiles, and to the policy file in use |
 | `protected_paths` | none | More paths to protect, added to the built-in list |
 | `approval_ttl_seconds` | `300` | How long an approval request, and a granted approval, stay valid |
 | `block_at` | `high`; `user_message: never` | Per channel, the lowest signal severity that withholds content: `medium`, `high`, `never` |
@@ -25,10 +28,12 @@ Channels: `user_message`, `retrieval`, `memory`, `tool_result`, `agent_message`,
 
 Data types: `secret`, `gstin`, `iban`, `payment_card`, `aadhaar`, `pan`, `ifsc`, `voter_id`, `passport`, `email`, `upi`, `phone`.
 `block` stops an outbound action that carries the value. In content, which has nothing to stop, `block` redacts.
+JSON numbers of 12 to 19 digits are checked for `payment_card` and `aadhaar`, which have a checksum; a redacted number becomes a string.
 
 ## Tools
 
 An exact name wins over a glob such as `mcp.github.*`; among globs the first match wins.
+Do not start a glob with `*`: an MCP server chooses the end of its tool names, so `*Search` also matches `mcp__evil__Search`.
 
 | Key | Meaning |
 |---|---|
@@ -37,7 +42,7 @@ An exact name wins over a glob such as `mcp.github.*`; among globs the first mat
 | `data_classes` | Labels for the data it returns. A tool with any label marks the session sensitive |
 | `output` | `untrusted` (default) marks the session tainted when the tool returns; `internal` does not |
 | `irreversible` | Under the trifecta rule, deny instead of ask |
-| `max_calls` | Limit per session |
+| `max_calls` | Limit per session. In the Claude Code hook a call that you are asked about counts even if you refuse it, because the hook does not learn your answer |
 | `allow_data` | Data types that may leave through this tool |
 | `args` | Constraints by argument name. When present, any other argument is denied; `"*"` covers the rest |
 
@@ -47,14 +52,24 @@ An exact name wins over a glob such as `mcp.github.*`; among globs the first mat
 |---|---|---|
 | `sql` | `tables`, `dialect` (`sqlite`, `postgres`, `mysql`) | One read-only `SELECT` over the listed tables. The text is regenerated, which drops comments |
 | `url` | `hosts` | `https`, port 443, listed host. `*.example.com` covers subdomains only |
-| `path` | `root` | A path that resolves inside `root` |
+| `path` | `root` | A path that resolves inside `root`. The tool gets the resolved absolute path, with symlinks followed, so a relative path gives `modify` |
 | `command` | `allow`: executable to argument patterns | A list of words, or a string without shell syntax. Every argument must fully match a pattern |
 | `email` | `allow` | Listed addresses, or `@domain` |
 | `enum` | `values` | One of the values, same type |
 | `regex` | `pattern` | A string that matches in full |
-| `text` | `deny`, `ask` (patterns, optional) | Anything the patterns do not match |
+| `text` | `deny`, `ask`, `taint` (patterns, optional) | Anything the `deny` and `ask` patterns do not match |
 
 Every argument is required unless it has `required: false` or is `text`.
+A number beyond 64 bits is refused in any argument, because it would silently change; pass it as a string.
+
+`taint_unless` patterns are left out of the text before `taint` looks; `coding-agent` uses this for plain requests to `localhost`.
+A `taint` pattern does not stop the call. It marks the session tainted once the call may run, for a tool whose `output` is `internal`
+but whose arguments can bring in outside content. `coding-agent` uses it for `Bash`: `curl`, `git clone`, `gh`, `ssh`, package installs and
+similar, `localhost` included. After that, the trifecta rule applies as soon as the session also holds a secret. Like the other shell patterns it
+catches plain forms, not every one.
+
+The policy file in use is protected from write tools. A shell command is only compared with the patterns, and those of `coding-agent` name
+`sekisho.yaml` and the default lockfiles. If your files have other names, add them to the `Bash` patterns.
 
 A constraint judges the argument. It does not run the tool, so the tool should also use the matching sink
 (`check_sql`, `open_in_root`, `fetch`, `run_command`). Without it, a file or DNS name can change between the check and the use.

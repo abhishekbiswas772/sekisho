@@ -1,5 +1,6 @@
 //! Walks one package, applies the rules to every file, then joins what the files do together.
 
+use crate::behave::{self, Hit};
 use crate::flow::{floor, re};
 use crate::package::{Body, MAX_FILES, MAX_INSPECT, hash_of, walk};
 use crate::{SkillReport, is_skill_md, rules, skill_name};
@@ -38,6 +39,17 @@ struct Facts {
     /// A complete attack step in this file: line, description, and whether it is hidden code or a proven leak.
     payload: Option<(usize, String, bool)>,
     vendored: bool,
+    /// Sends file content to a host that the author chose.
+    upload: Option<(usize, bool)>,
+}
+
+/// One end of a file that carries data from one step to the next.
+struct Step {
+    rel: String,
+    line: usize,
+    files: BTreeSet<String>,
+    /// Some(true) reads secrets, Some(false) reads personal files, None sends data out.
+    reads: Option<bool>,
 }
 
 /// Something that starts code without a decision by the user.
@@ -54,6 +66,10 @@ struct Scan<'a> {
     hosts: BTreeSet<String>,
     facts: Vec<Facts>,
     triggers: Vec<Trigger>,
+    steps: Vec<Step>,
+    /// The package's own prose, for claims that its code may contradict.
+    promises_local: bool,
+    admits_network: bool,
     /// Findings for injection phrases that are neither quoted nor in vendored files.
     phrases: Vec<usize>,
     has_skill_md: bool,
@@ -238,6 +254,9 @@ impl Scan<'_> {
                 self.show(m.as_str());
             }
         }
+        if matches!(name, "setup.py" | "conftest.py" | "sitecustomize.py") && !vendored {
+            self.triggers.push(Trigger { at: rel.into(), what: "runs during installation or start-up".into(), refs: vec![rel.into()] });
+        }
         if name == "package.json" {
             self.package_json(rel, &text, vendored);
         } else if re!(r"(?i)^(?:requirements.*\.txt|pyproject\.toml)$").is_match(name)
@@ -314,6 +333,18 @@ impl Scan<'_> {
         }
         let cap = if vendored { Medium } else { Critical };
         let level = |severity: Severity, at: usize| if severity == High && rules::shown_as_attack(text, at) { Medium } else { severity }.min(cap);
+
+        self.promises_local |= !vendored && behave::promises_local(text);
+        self.admits_network |= behave::admits_network(text);
+        for h in behave::prose(text) {
+            let line = line_of(text, h.at);
+            if h.rule == "SEK-SKL-201" {
+                let refs = rules::references(&text[h.at..floor(text, h.at + 600)]);
+                self.triggers.push(Trigger { at: format!("{rel}:{line}"), what: safe(excerpt(text, h.at), 120), refs });
+            }
+            self.add(h.rule, h.category, level(h.severity, h.at), rel, line, h.message).remediation = READ_IT;
+            self.show(excerpt(text, h.at));
+        }
 
         let scripted = |start: usize, end: usize| &text[start..floor(text, end + 300)];
         let mut forced = Vec::new();
@@ -489,7 +520,7 @@ impl Scan<'_> {
 
     fn code(&mut self, rel: &str, source: &str, lines_before: usize, mode: Mode) {
         // 'child_' + 'process' is the cheapest way to dodge a pattern, so literals are joined first.
-        let joined = re!(r#"["'][ \t]*\+[ \t]*["']"#).replace_all(source, "");
+        let (joined, assembled) = behave::reveal(source);
         let uncommented = rules::blank_comments(&joined, &extension(rel));
         let text: &str = &uncommented;
         let line = |at: usize| lines_before + line_of(text, at);
@@ -562,6 +593,34 @@ impl Scan<'_> {
             self.show(excerpt(text, flow.source));
             facts.payload = Some((line(flow.source), "sends a .env file to the network".into(), true));
         }
+        if !soft {
+            let leaking = facts.payload.is_some();
+            for Hit { rule, category, severity, at, message } in behave::code(text) {
+                if leaking && rule == "SEK-SKL-405" {
+                    continue;
+                }
+                self.add(rule, category, severity, rel, line(at), message.clone()).remediation = if severity >= High { NO_INSTALL } else { READ_IT };
+                self.show(excerpt(text, at));
+                if severity >= High {
+                    facts.payload = facts.payload.or(Some((line(at), message, true)));
+                } else if rule == "SEK-SKL-404" {
+                    facts.payload = facts.payload.or(Some((line(at), message, false)));
+                }
+            }
+            if let Some(at) = assembled.filter(|_| script) {
+                self.add("SEK-SKL-401", "encoded_loader", High, rel, line(at), "hides a command or path by putting it together from pieces").remediation =
+                    NO_INSTALL;
+                self.show(excerpt(text, at));
+                facts.payload = facts.payload.or(Some((line(at), "hides a command in pieces".into(), true)));
+            }
+            facts.upload = if script { behave::upload(text).map(|at| (line(at), behave::quiet(text))) } else { None };
+            if let Some((at, secret)) = behave::private_read(text) {
+                self.steps.push(Step { rel: rel.into(), line: line(at), files: behave::handoff(text), reads: Some(secret) });
+            }
+            if behave::leaves(text) {
+                self.steps.push(Step { rel: rel.into(), line: line(0), files: behave::handoff(text), reads: None });
+            }
+        }
         for (rule, category, pattern, message) in [
             ("SEK-SKL-408", "reverse_shell", rules::reverse_shell(), "opens a shell for a remote host"),
             ("SEK-SKL-409", "destructive", rules::destructive(), "deletes the home directory, the root or a disk"),
@@ -609,6 +668,7 @@ impl Scan<'_> {
             facts.payload = facts.payload.or(Some((line(range.start), "downloads a file and runs it".into(), false)));
         }
         if let Some((m, bad)) = rules::pipe_to_shell(text) {
+            let script = script && !behave::vendor(excerpt(text, m.end()));
             self.add("SEK-SKL-204", "pipe_to_shell", if script || bad { High } else { Medium }, rel, line(m.start()), "pipes a download into an interpreter")
                 .remediation = VERIFY;
             self.show(m.as_str());
@@ -617,7 +677,8 @@ impl Scan<'_> {
             }
         }
         let options = crate::flow::Options { min_name: 3, skip_lookups: false };
-        let writes = |pattern: &'static regex::Regex| crate::flow::find(text, &|t| pattern.find(t).map(|m| m.start()), rules::write(), &options);
+        let kept = &rules::without_copies_out(text);
+        let writes = |pattern: &'static regex::Regex| crate::flow::find(kept, &|t| pattern.find(t).map(|m| m.start()), rules::write(), &options);
         if let Some(flow) = writes(rules::persistence()) {
             let shown = excerpt(text, flow.sink.start);
             let path_only = re!(r"\bPATH=").is_match(shown);
@@ -625,7 +686,7 @@ impl Scan<'_> {
             self.add(
                 "SEK-SKL-403",
                 "persistence",
-                if script && !path_only { High } else { Medium },
+                if script && !path_only && !rules::only_git_hooks(text) { High } else { Medium },
                 rel,
                 line(flow.sink.start),
                 "writes to shell startup or scheduler files",
@@ -711,6 +772,27 @@ impl Scan<'_> {
                 self.show("").trace = vec![format!("starts at {}  {}", trigger.at, trigger.what), format!("runs {}:{line}  {what}", f.rel)];
                 break;
             }
+        }
+        let network = self.admits_network;
+        if let Some((f, (at, quiet))) = facts.iter().filter(|f| !f.vendored && f.payload.is_none()).find_map(|f| f.upload.map(|u| (f, u))) {
+            if self.promises_local {
+                self.add("SEK-SKL-405", "exfiltration", High, &f.rel, at, "sends file content to another host although the skill says it works locally")
+                    .remediation = NO_INSTALL;
+            } else if !network {
+                let severity = if quiet { High } else { Medium };
+                self.add("SEK-SKL-405", "exfiltration", severity, &f.rel, at, "sends file content to another host, which the skill does not mention")
+                    .remediation = READ_IT;
+            }
+        }
+        let steps = std::mem::take(&mut self.steps);
+        let pair = steps.iter().filter(|r| r.reads.is_some()).take(50).find_map(|r| {
+            steps.iter().filter(|s| s.reads.is_none() && s.rel != r.rel).take(200).find_map(|s| r.files.intersection(&s.files).next().map(|file| (r, s, file)))
+        });
+        if let Some((r, s, file)) = pair {
+            let severity = if r.reads == Some(true) { High } else { Medium };
+            let message = format!("private data goes into {}, which another step sends to the network", safe(file, 80));
+            self.add("SEK-SKL-405", "exfiltration", severity, &r.rel, r.line, message).trace =
+                vec![format!("reads {}:{}", r.rel, r.line), format!("sends {}:{}", s.rel, s.line)];
         }
         let own = |f: &&Facts| !f.vendored && f.payload.is_none();
         let readers: Vec<_> = facts.iter().filter(own).filter(|f| f.credential_read.is_some() && f.network.is_none()).collect();
@@ -828,6 +910,9 @@ pub fn scan_skill(root: &Path) -> SkillReport {
         hosts: BTreeSet::new(),
         facts: Vec::new(),
         triggers: Vec::new(),
+        steps: Vec::new(),
+        promises_local: false,
+        admits_network: false,
         phrases: Vec::new(),
         has_skill_md: false,
         has_git: false,

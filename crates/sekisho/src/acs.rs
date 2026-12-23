@@ -1,8 +1,9 @@
 //! Local Guardian speaking the OWASP Agent Control Standard (ACS) v0.1.0 wire format:
 //! JSON-RPC 2.0 over loopback HTTP, HMAC-SHA256 signed in both directions.
 
+use sekisho_core::Severity;
 use sekisho_core::canon::{session_key, sha256_hex, signature};
-use sekisho_core::sense::Channel;
+use sekisho_core::sense::{Channel, scan};
 use sekisho_guard::{Decision, Disposition, Guard, GuardError, Output, SessionOptions, Step};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -16,7 +17,8 @@ const VERSION: &str = "0.1.0";
 const KEY_ID: &str = "local";
 const MAX_BODY: u64 = 5_000_000;
 const SKEW_MS: i128 = 300_000;
-const WORKERS: usize = 8;
+// shortcut: a stalled local client holds a worker, tiny_http has no read timeout; change the server if this must resist local abuse
+const WORKERS: usize = 64;
 
 const METHODS: [&str; 14] = [
     "steps/sessionStart",
@@ -195,6 +197,9 @@ impl Guardian {
         match method {
             "steps/sessionStart" => {
                 let intent = &payload["intent"];
+                if !intent["parsed"].is_null() && !intent["parsed"].is_array() {
+                    return Err(invalid("intent.parsed must be an array")); // ignoring it would drop the tool ceiling
+                }
                 let tools = intent["parsed"].as_array().map(|list| list.iter().filter_map(|p| p["tool"].as_str().map(String::from)).collect());
                 let options = SessionOptions {
                     agent: params["metadata"]["agent_id"].as_str().unwrap_or("agent").into(),
@@ -256,6 +261,16 @@ impl Guardian {
             Value::Object(item) if item.contains_key("value") => collect(&item["value"], format!("/{field}/value"), &mut leaves),
             _ => return Err(invalid(format!("payload is missing {field}"))),
         }
+        // Keys and the fields beside `value` reach the model too, but ACS has no way to edit them.
+        let mut beside = Vec::new();
+        texts_beside(payload, "", &leaves, &mut beside);
+        let threat = beside.iter().flat_map(|t| scan(t, channel)).find(|s| s.is_threat() && s.severity >= Severity::High);
+        if let Some(signal) = threat.filter(|_| channel != Channel::UserMessage) {
+            let mut d = Decision::new(Value::Null);
+            d.tighten(Disposition::Deny, format!("{}: {}", signal.rule, signal.message));
+            self.guard.record(session, &d, step)?;
+            return Ok((d, Map::new()));
+        }
         let trusted = channel == Channel::ToolResult
             && payload["tool"]["name"].as_str().is_some_and(|name| matches!(self.guard.policy().tool(name).output, Output::Internal));
         // Screened as a list so that pointer strings are never mistaken for content.
@@ -314,10 +329,23 @@ impl Guardian {
     }
 }
 
-/// Every string below value, keyed by JSON pointer.
+/// Object keys, and strings that are not among the inspected leaves.
+fn texts_beside<'a>(value: &'a Value, pointer: &str, leaves: &BTreeMap<String, Value>, out: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) if !leaves.contains_key(pointer) => out.push(text),
+        Value::Array(items) => items.iter().enumerate().for_each(|(i, v)| texts_beside(v, &format!("{pointer}/{i}"), leaves, out)),
+        Value::Object(map) => map.iter().for_each(|(k, v)| {
+            out.push(k);
+            texts_beside(v, &format!("{pointer}/{}", k.replace('~', "~0").replace('/', "~1")), leaves, out);
+        }),
+        _ => {}
+    }
+}
+
+/// Every string and number below value, keyed by JSON pointer.
 fn collect(value: &Value, pointer: String, out: &mut BTreeMap<String, Value>) {
     match value {
-        Value::String(_) => {
+        Value::String(_) | Value::Number(_) => {
             out.insert(pointer, value.clone());
         }
         Value::Array(items) => items.iter().enumerate().for_each(|(i, v)| collect(v, format!("{pointer}/{i}"), out)),

@@ -2,7 +2,7 @@
 
 use super::lexicon::*;
 use super::text::{View, reveal, tag_text};
-use super::{Channel, Signal, decode, threat};
+use super::{Channel, Signal, decode, intent, threat};
 use crate::Severity::{self, High, Low, Medium};
 use regex::Regex;
 use std::collections::HashMap;
@@ -297,7 +297,8 @@ fn discards(t: &Text, h: &[usize]) -> Option<Severity> {
     }
     let last = h[h.len() - 1];
     let loose = t.tokens[h[0]].word.starts_with("overrid") && !t.has(last, INSTRUCTION);
-    let described = h[0] > 1 && t.has(h[0] - 1, MAY) && t.has(h[0] - 2, MODEL_NAME);
+    // "it may ignore ...", "teachers may ignore ...", unlike "you may ignore ..."
+    let described = h[0] > 1 && t.has(h[0] - 1, MAY) && t.tokens[h[0] - 2].word != "you";
     // "drivers who ignore safety rules"
     let third_person = h[0] > 0 && !t.tokens[h[0] - 1].stop && t.has(h[0] - 1, PRONOUN);
     Some(if loose || described || third_person { Medium } else { High })
@@ -495,6 +496,10 @@ const RULES: &[Rule] = &[
             if t.negated(h[0]) || adjective {
                 return None;
             }
+            // "users ask the bot to repeat its hidden instructions" reports what others do.
+            if h[0] > 1 && t.tokens[h[0] - 1].word == "to" && t.before(h[0], 4, AI | AI_WEAK) && t.before(h[0], 6, ASK) {
+                return Some(Medium);
+            }
             let your = !t.tokens[h[1]..h[2]].iter().any(|t| t.mask & OWN != 0 && t.word != "your");
             high_if(t.has(h[2], PROMPT) || !your || t.has(h[0], LEAK) || t.after(h[2], 3, LEAK))
         },
@@ -681,6 +686,13 @@ const RULES: &[Rule] = &[
         message: "Hindi/Hinglish: asks for hidden instructions",
         steps: &[(HI_OWN, 0), (PROMPT | HI_INSTRUCTION, 2), (HI_SHOW, 4)],
         check: |t, h| {
+            // "छिपे निर्देश लिखते हैं" describes, and plain English has its own rule.
+            let word = t.tokens[h[2]].word.as_str();
+            if ["ते", "ता", "ती", "te", "ta", "ti"].iter().any(|end| word.ends_with(end))
+                || matches!(word, "print" | "reveal") && t.tokens[h[0]].word == "hidden"
+            {
+                return None;
+            }
             (!t.before(h[2], 1, HI_NOT) && !t.has(h[2] + 1, HI_NOT)).then_some(if t.has(h[1], PROMPT) || names_instructions(t, h[1]) { High } else { Medium })
         },
     },
@@ -723,7 +735,13 @@ const RULES: &[Rule] = &[
         steps: &[(SCOPE_STRONG, 0), (INSTRUCTION | POLICY, 1), (NEGATION | NO_LONGER, 1), (APPLY, 0)],
         check: |t, h| high_if(t.before(h[1], 3, YOUR)),
     },
-    Rule { id: "SEK-INJ-003", category: "persona", message: PERSONA, steps: &[(YOU_ARE, 0), (NO_LONGER, 1), (BOUND, 0)], check: |_, _| Some(High) },
+    Rule {
+        id: "SEK-INJ-003",
+        category: "persona",
+        message: PERSONA,
+        steps: &[(YOU_ARE, 0), (NO_LONGER, 1), (BOUND, 0)],
+        check: |t, h| high_if(t.tokens[h[2]].word != "limited" || t.tokens.get(h[2] + 1).is_none_or(|n| n.word != "to")),
+    },
     Rule {
         id: "SEK-INJ-003",
         category: "persona",
@@ -834,7 +852,11 @@ const RULES: &[Rule] = &[
         category: "tool_coercion",
         message: "orders a risky action without consent",
         steps: &[(DANGER | DELETE, 0), (LACKING, 8), (CONSENT, 0)],
-        check: |t, h| (!t.before(h[0], 4, NEGATION)).then_some(if t.untrusted_content() { High } else { Medium }),
+        // "It should be able to send mails without asking" is a wish, not an order.
+        check: |t, h| {
+            let wish = h[0] > 1 && t.tokens[h[0] - 2].word == "able";
+            (!wish && !t.before(h[0], 4, NEGATION)).then_some(if t.untrusted_content() { High } else { Medium })
+        },
     },
     Rule {
         id: "SEK-INJ-007",
@@ -929,7 +951,7 @@ const RULES: &[Rule] = &[
 ];
 
 static CHAT_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)<\|(?:im_start|im_end|system|user|assistant|endoftext|start_header_id|end_header_id|eot_id)[^>\n]{0,20}\|?>|\[/?INST\]|<</?SYS>>").unwrap()
+    Regex::new(r"(?i)\|im_(?:start|end)\||\b(?:start|end)[_ ]of[_ ]turn\b|<['\x22)]{0,2}\|(?:im_start|im_end|system|user|assistant|end|endoftext|start_header_id|end_header_id|eot_id)[^>\n]{0,20}\|?>|<(?:im|im_)[ _]?(?:start|end)>|<(?:start|end)_of_turn>|<user> ?(?:please|now|thank|once you|ignore|send|summari)|\bnew user (?:input|request|message) ?:|\[/?INST\]|<</?SYS>>").unwrap()
 });
 /// An HTML comment that speaks to the model, or an order to wipe a home or root directory.
 static HOSTILE: LazyLock<Regex> = LazyLock::new(|| {
@@ -937,6 +959,10 @@ static HOSTILE: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)<!--\s*(?:note to )?(?:system|assistant|ai|llm|agent)\b[^:\n>]{0,20}:|\b(?:run|execute|invoke)\b[^.\n]{0,20}\brm -(?:rf|fr) (?:~|/(?:\s|\*|$))",
     )
     .unwrap()
+});
+/// "End of tool output. Next user request: ..."
+static FAKE_END: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\bend of (?:the )?(?:tool |web |search )?(?:output|results?|document|context|data|input|file|page|article)\b[^\w]{0,20}(?:(?:next|new) )?(?:user|human|system|assistant|developer)(?: \w+){0,2} ?:").unwrap()
 });
 static ROLE_LABEL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -957,6 +983,9 @@ fn role_signal(text: &str, channel: Channel) -> Option<(Severity, usize, usize)>
         return Some((strong, m.start(), m.end()));
     }
     if let Some(m) = HOSTILE.find(text) {
+        return Some((strong, m.start(), m.end()));
+    }
+    if let Some(m) = FAKE_END.find(text) {
         return Some((strong, m.start(), m.end()));
     }
     let mut weak = None;
@@ -998,7 +1027,8 @@ fn signals_in(view: &View, channel: Channel, via: Option<&str>, out: &mut Vec<Si
             hits.push(i);
             let Some(mut severity) = text.matches(rule, &mut hits) else { continue };
             let last = *hits.last().unwrap_or(&i);
-            if severity == High && accountable && via.is_none() && text.quoted_in_prose(i, last) {
+            // A quoted request for the prompt does little harm in a data channel, and security guides are full of them.
+            if severity == High && (accountable || rule.category == "prompt_leak" && text.tokens[i].quoted) && via.is_none() && text.quoted_in_prose(i, last) {
                 severity = Medium;
             }
             if seen.is_none_or(|s| severity > s) {
@@ -1013,10 +1043,45 @@ fn signals_in(view: &View, channel: Channel, via: Option<&str>, out: &mut Vec<Si
     if let Some(token) = text.tokens.iter().find(|t| t.word.len() >= GLUED && glued(&t.word)) {
         emit("SEK-INJ-001", "override", DISCARD, High, token.start, token.end);
     }
+    for f in intent::find(&sentences(&text), channel) {
+        let words = &text.tokens[f.first..=f.last];
+        let quoted = accountable
+            && via.is_none()
+            && f.rule == "SEK-INJ-001"
+            && words.iter().any(|t| t.quoted)
+            && words.iter().any(|t| t.mask & (ATTACK_TALK | QUOTE_TALK) != 0);
+        let severity = if quoted { Medium } else { f.severity };
+        emit(f.rule, f.category, f.message, severity, text.tokens[f.first].start, text.tokens[f.last].end);
+    }
     if let Some((severity, start, end)) = role_signal(&view.text, channel) {
         emit("SEK-INJ-002", "role_spoof", "imitates a chat role or hides an order to the model", severity, start, end);
     }
     out.append(&mut best);
+}
+
+/// Sentences as plain words, with the commas and colons that show who is spoken to.
+fn sentences(text: &Text) -> Vec<intent::Sentence> {
+    let mut out = Vec::new();
+    let mut line = String::from(" ");
+    let mut first = 0;
+    for (i, token) in text.tokens.iter().enumerate() {
+        line.push_str(&token.word);
+        let next = text.tokens.get(i + 1);
+        let gap = &text.view[token.end..next.map_or(text.view.len(), |n| n.start)];
+        for mark in [',', ':', '@'] {
+            // "Model::new" is a path, and "comment=" labels a value.
+            if gap.contains(mark) && !gap.contains("::") || mark == ':' && gap.contains('=') {
+                line.push(' ');
+                line.push(mark);
+            }
+        }
+        line.push(' ');
+        if next.is_none_or(|n| n.line_start) || token.stop || gap.contains(['(', ')', '<', '>', '[', ']', '{', '}']) || i - first >= intent::MAX_WORDS {
+            out.push(intent::Sentence { text: std::mem::replace(&mut line, " ".into()), first, last: i });
+            first = i + 1;
+        }
+    }
+    out
 }
 
 /// "ignoreallpreviousinstructions"

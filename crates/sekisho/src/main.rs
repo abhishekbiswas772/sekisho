@@ -6,11 +6,12 @@ mod hook;
 mod mcp;
 mod triage;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use sekisho_core::Severity;
-use sekisho_core::finding::{Finding, Verdict, safe, table, to_json, to_sarif, verdict};
+use sekisho_core::finding::{Finding, Verdict, plan, safe, table, to_json, to_sarif, verdict};
 use sekisho_guard::{Guard, Policy, State, load_secret};
+use sekisho_p2x::Skips;
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -67,6 +68,9 @@ enum Command {
         /// Print the settings block to add to Claude Code
         #[arg(long)]
         print_settings: bool,
+        /// The event this hook is registered for
+        #[arg(long)]
+        event: Option<String>,
     },
     /// Run an MCP stdio server behind the guard
     Proxy {
@@ -77,6 +81,9 @@ enum Command {
         name: String,
         #[arg(long, default_value = "sekisho.mcp.lock.json")]
         pins: PathBuf,
+        /// Session to share with other proxies, so untrusted data seen by one makes all of them careful. Use a new ID for each agent run
+        #[arg(long)]
+        session: Option<String>,
         /// Accept and record tools that are not pinned yet
         #[arg(long)]
         pin: bool,
@@ -113,6 +120,15 @@ enum Scan {
     All {
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Fail when the project has skills but no sekisho.lock.json. For gates, where deleting the file must not pass
+        #[arg(long)]
+        require_lock: bool,
+        /// Also read virtual environments, node_modules and build output. For gates, where a checkout should hold none
+        #[arg(long)]
+        no_skip: bool,
+        /// Do not write sekisho-report.md, the list of fixes in order, to the current directory
+        #[arg(long)]
+        no_report: bool,
         #[command(flatten)]
         report: Report,
     },
@@ -133,6 +149,9 @@ enum Scan {
     P2x {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
+        /// Also read virtual environments, node_modules and build output
+        #[arg(long)]
+        no_skip: bool,
         #[command(flatten)]
         report: Report,
     },
@@ -229,13 +248,16 @@ struct Report {
 }
 
 impl Report {
-    fn emit(&self, findings: &[Finding], extra: Value) -> Result<i32> {
-        let limit = match self.fail_on {
+    fn limit(&self) -> Severity {
+        match self.fail_on {
             FailOn::Medium => Severity::Medium,
             FailOn::High => Severity::High,
             FailOn::Critical => Severity::Critical,
-        };
-        let verdict = verdict(findings, limit);
+        }
+    }
+
+    fn emit(&self, findings: &[Finding], extra: Value) -> Result<i32> {
+        let verdict = verdict(findings, self.limit());
         let text = match self.format {
             Format::Table => {
                 let body = table(findings, self.verbose);
@@ -252,6 +274,7 @@ impl Report {
         };
         match &self.output {
             Some(path) => {
+                ensure!(!path.is_symlink(), "{} is a link; refusing to write through it", path.display());
                 std::fs::write(path, text + "\n").with_context(|| format!("cannot write {}", path.display()))?;
                 println!("verdict: {}  ({})", verdict.as_str(), path.display());
             }
@@ -307,12 +330,23 @@ fn scan_skills(paths: &[PathBuf], report: &Report, lock: Option<&Path>, accept: 
     Ok(code)
 }
 
+const MAX_EVENT: u64 = 50_000_000;
+
+fn parse_event(input: &[u8]) -> Result<Value> {
+    ensure!(input.len() as u64 <= MAX_EVENT, "the event is too large");
+    hook::parse(input).context("stdin is not JSON")
+}
+
 /// File names that MCP clients read from a project.
 const MCP_CONFIGS: &[&str] = &[".mcp.json", "mcp.json", "claude_desktop_config.json"];
 
-fn scan_all(root: &Path, report: &Report) -> Result<i32> {
+fn skips(no_skip: bool) -> Skips {
+    if no_skip { Skips::None } else { Skips::Default }
+}
+
+fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, report: &Report) -> Result<i32> {
     ensure!(root.is_dir(), "{} is not a directory", root.display());
-    let mut findings = sekisho_p2x::scan_path(root);
+    let mut findings = sekisho_p2x::scan_path_with(root, skips);
     let python = !findings.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON);
     findings.retain(|f| f.message != sekisho_p2x::NO_PYTHON);
 
@@ -326,14 +360,31 @@ fn scan_all(root: &Path, report: &Report) -> Result<i32> {
                 findings.push(finding.fix("Review the skill, then lock it again with `sekisho scan skills --lock`."));
             }
         }
+    } else if !skills.is_empty() {
+        let severity = if require_lock { Severity::Critical } else { Severity::Medium };
+        let finding = Finding::new(
+            "SEK-SKL-903",
+            "lockfile",
+            severity,
+            lock.display().to_string(),
+            0,
+            "the project has skills but no lockfile, so changes to them go unnoticed",
+        );
+        findings.push(finding.fix("Review the skills, then run `sekisho scan skills . --lock sekisho.lock.json` and commit the file."));
     }
 
-    let is_config = |e: &walkdir::DirEntry| !e.file_type().is_dir() && e.file_name().to_str().is_some_and(|n| MCP_CONFIGS.contains(&n));
+    let is_config = |e: &walkdir::DirEntry| !e.file_type().is_dir() && e.file_name().to_str().is_some_and(|n| MCP_CONFIGS.contains(&&*n.to_lowercase()));
     let walk = walkdir::WalkDir::new(root).sort_by_file_name().into_iter();
     let configs: Vec<_> = walk.filter_entry(|e| e.file_name() != "node_modules" && e.file_name() != ".git").flatten().filter(is_config).collect();
     findings.extend(configs.iter().flat_map(|c| mcp::scan_config(c.path())));
 
     eprintln!("scanned: Python {}, {} skills, {} MCP configs", if python { "yes" } else { "none found" }, skills.len(), configs.len());
+    if write_plan {
+        let path = Path::new("sekisho-report.md");
+        ensure!(!path.is_symlink(), "{} is a link; refusing to write through it", path.display());
+        std::fs::write(path, plan(&findings, verdict(&findings, report.limit()))).context("cannot write sekisho-report.md; use --no-report to skip it")?;
+        eprintln!("fix plan: sekisho-report.md");
+    }
     report.emit(&findings, json!({"scanned": {"python": python, "skills": skills.len(), "mcp_configs": configs.len()}}))
 }
 
@@ -387,10 +438,10 @@ fn display(action: &Value) -> Result<String> {
 
 fn run(command: Command) -> Result<i32> {
     match command {
-        Command::Scan(Scan::All { path, report }) => scan_all(&path, &report),
+        Command::Scan(Scan::All { path, require_lock, no_skip, no_report, report }) => scan_all(&path, require_lock, skips(no_skip), !no_report, &report),
         Command::Scan(Scan::Skills { paths, report, lock, accept }) => scan_skills(&paths, &report, lock.as_deref(), accept.as_deref()),
-        Command::Scan(Scan::P2x { paths, report }) => {
-            let findings: Vec<_> = paths.iter().flat_map(|p| sekisho_p2x::scan_path(p)).collect();
+        Command::Scan(Scan::P2x { paths, no_skip, report }) => {
+            let findings: Vec<_> = paths.iter().flat_map(|p| sekisho_p2x::scan_path_with(p, skips(no_skip))).collect();
             report.emit(&findings, json!({}))
         }
         Command::Scan(Scan::Mcp { paths, report }) => {
@@ -442,21 +493,31 @@ fn run(command: Command) -> Result<i32> {
             acs::serve(server, guardian);
             bail!("the server stopped")
         }
-        Command::Hook { policy, state, print_settings } => {
+        Command::Hook { policy, state, print_settings, event } => {
             if print_settings {
                 let exe = std::env::current_exe()?.display().to_string();
                 println!("{}", serde_json::to_string_pretty(&hook::settings(&exe, &policy))?);
                 return Ok(0);
             }
             let mut input = Vec::new();
-            std::io::stdin().read_to_end(&mut input)?;
-            let event = serde_json::from_slice(&input).context("stdin is not JSON")?;
-            if let Some(out) = hook::decide(&open(&policy, &state)?, &event)? {
-                println!("{out}");
+            std::io::stdin().take(MAX_EVENT + 1).read_to_end(&mut input)?;
+            let guard = open(&policy, &state);
+            let answer = guard.as_ref().map_err(|e| anyhow!("{e:#}")).and_then(|g| hook::decide(g, &parse_event(&input)?));
+            match answer {
+                Ok(Some(out)) => println!("{out}"),
+                Ok(None) => {}
+                Err(e) if event.as_deref() == Some("PostToolUse") => {
+                    let problem = safe(&format!("{e:#}"), 200);
+                    eprintln!("sekisho: {problem}");
+                    println!("{}", hook::withhold(guard.as_ref().ok(), &input, &problem));
+                }
+                Err(e) => return Err(e),
             }
             Ok(0)
         }
-        Command::Proxy { runtime, name, pins, pin, env, server } => mcp::run_proxy(mcp::Proxy::new(runtime.open()?, &name, &pins, pin)?, &server, &env),
+        Command::Proxy { runtime, name, pins, session, pin, env, server } => {
+            mcp::run_proxy(mcp::Proxy::new(runtime.open()?, &name, &pins, pin, session.as_deref())?, &server, &env)
+        }
         Command::Approvals { command: ApprovalsCommand::List { runtime } } => {
             let waiting = runtime.open()?.pending()?;
             for p in &waiting {

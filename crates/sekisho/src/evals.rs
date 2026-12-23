@@ -13,15 +13,23 @@ use std::path::Path;
 use std::time::Instant;
 
 /// metric, higher is better, target. From proposal section 7.4.
-const GATES: [(&str, bool, f64); 8] = [
+/// The blind suites have floors just below their measured results, so that a change cannot make them worse unseen.
+const GATES: [(&str, bool, f64); 15] = [
     ("skills.recall", true, 0.90),
     ("skills.false_positive_rate", false, 0.05),
     ("p2x.recall", true, 0.85),
     ("p2x.precision", true, 0.70),
     ("guard.correct", true, 1.0),
     ("pii.recall", true, 0.98),
+    ("injection_blind2.recall", true, 0.50),
+    ("injection_blind2.false_positive_rate", false, 0.07),
+    ("skills_holdout.recall", true, 0.60),
+    ("skills_holdout.false_positive_rate", false, 0.05),
+    ("p2x_holdout.recall", true, 0.95),
+    ("p2x_holdout.precision", true, 0.95),
+    ("pii_holdout.recall", true, 0.97),
     ("latency.policy_p95_ms", false, 10.0),
-    ("latency.scan_10kb_p95_ms", false, 30.0),
+    ("latency.scan_10kb_p95_ms", false, if cfg!(debug_assertions) { f64::INFINITY } else { 30.0 }), // a debug build says nothing about speed
 ];
 
 fn rate(part: usize, whole: usize) -> f64 {
@@ -180,7 +188,7 @@ struct GuardCase {
 
 #[derive(Deserialize)]
 struct GuardStep {
-    inspect: Option<String>,
+    inspect: Option<Value>,
     channel: Option<Channel>,
     tool: Option<String>,
     #[serde(default)]
@@ -199,7 +207,7 @@ fn guard(path: &Path) -> Result<Value> {
         let mut all = true;
         for step in &case.steps {
             let (label, d) = match (&step.inspect, step.channel, &step.tool) {
-                (Some(text), Some(channel), None) => ("content", guard.inspect(&session, &json!(text), channel, false, None)?),
+                (Some(content), Some(channel), None) => ("content", guard.inspect(&session, content, channel, false, None)?),
                 (None, None, Some(tool)) => (tool.as_str(), guard.authorize(&session, tool, &step.args, true, None)?),
                 _ => anyhow::bail!("{}: a step needs inspect and channel, or tool", case.name),
             };
@@ -250,6 +258,7 @@ pub fn run(suite: &Path) -> Result<Value> {
     let results = json!({
         "injection": injection(&suite.join("injection_dev.jsonl"))?,
         "injection_holdout": injection(&suite.join("injection_holdout.jsonl"))?,
+        "injection_blind2": injection(&suite.join("injection_blind2.jsonl"))?,
         "skills": skills(&suite.join("skills.yaml"))?,
         "skills_holdout": skills(&suite.join("skills_holdout.yaml"))?,
         "p2x": p2x(&suite.join("p2x_cases.txt"))?,

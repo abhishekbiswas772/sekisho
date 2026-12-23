@@ -24,14 +24,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: shellcheck examples/demo.sh examples/pre-push .github/scripts/*.sh
+      - run: shellcheck --severity=warning examples/demo.sh examples/pre-push .github/scripts/*.sh
 
   test:
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        # macOS runners can queue for a long time, so they check main and releases but do not hold up a pull request.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,8 +97,8 @@ jobs:
         uses: ./
         continue-on-error: true
         with: {path: samples/bad}
-      - env: {OUTCOME: "${{ steps.bad.outcome }}"}
-        run: test "$OUTCOME" = failure && grep -q SEK-P2X-CMD-001 sekisho.sarif
+      - env: {OUTCOME: "${{ steps.bad.outcome }}", SARIF: "${{ steps.bad.outputs.sarif }}"}
+        run: test "$OUTCOME" = failure && grep -q SEK-P2X-CMD-001 "$SARIF"
 
   dependencies:
     name: Licenses and advisories

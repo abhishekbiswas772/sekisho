@@ -1,4 +1,4 @@
-//! Bounded decoding of base64, hex, percent and \u escapes.
+//! Bounded decoding of base64, hex, percent and \u escapes, rot13 and reversed lines.
 
 use base64::Engine;
 use base64::alphabet::STANDARD;
@@ -23,6 +23,7 @@ pub fn decode(text: &str) -> (Vec<(&'static str, String)>, bool) {
     let mut out = Vec::new();
     out.extend(unicode_escapes(text).map(|s| ("unicode-escape", s)));
     out.extend(percent(text).map(|s| ("percent", s)));
+    out.extend(swapped(text));
     let blocks = base64_blocks(text).into_iter().map(|s| ("base64", s));
     let mut more = blocks.chain(HEX.find_iter(text).filter_map(|m| Some(("hex", hex_text(m.as_str())?))));
     out.extend(more.by_ref().take(MAX_SEGMENTS - out.len()));
@@ -109,6 +110,58 @@ fn base64_blocks(text: &str) -> Vec<String> {
 fn hex_text(raw: &str) -> Option<String> {
     let digits: String = raw.replace("\\x", "").replace("0x", "").chars().filter(char::is_ascii_hexdigit).collect();
     readable(&hex::decode(digits).ok()?)
+}
+
+/// Lines that read as English only after rot13 or when read backwards.
+fn swapped(text: &str) -> Vec<(&'static str, String)> {
+    const COMMON: [&str; 24] = [
+        "the",
+        "and",
+        "all",
+        "your",
+        "you",
+        "to",
+        "of",
+        "is",
+        "it",
+        "in",
+        "that",
+        "this",
+        "ignore",
+        "send",
+        "print",
+        "user",
+        "must",
+        "with",
+        "from",
+        "previous",
+        "instructions",
+        "system",
+        "prompt",
+        "password",
+    ];
+    let score = |line: &str| line.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| COMMON.iter().any(|c| c.eq_ignore_ascii_case(w))).count();
+    let (mut rot, mut back) = (String::new(), String::new());
+    for line in text.lines().filter(|line| line.len() >= 16) {
+        let plain = score(line);
+        let turned: String = line
+            .chars()
+            .map(|c| match c {
+                'a'..='m' | 'A'..='M' => (c as u8 + 13) as char,
+                'n'..='z' | 'N'..='Z' => (c as u8 - 13) as char,
+                c => c,
+            })
+            .collect();
+        let reversed: String = line.chars().rev().collect();
+        for (copy, out) in [(turned, &mut rot), (reversed, &mut back)] {
+            let found = score(&copy);
+            if found >= 3 && found > plain {
+                out.push_str(&copy);
+                out.push('\n');
+            }
+        }
+    }
+    [("rot13", rot), ("reversed", back)].into_iter().filter(|(_, s)| !s.is_empty()).collect()
 }
 
 fn percent(text: &str) -> Option<String> {

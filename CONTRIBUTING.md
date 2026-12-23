@@ -11,7 +11,7 @@ cargo run --release -- eval
 
 - Add a failing test or a benchmark case first, then the fix.
 - A new detection rule needs a harmless look-alike in the benchmark, so that false alarms show.
-- Do not tune a rule on a `*_holdout` file. They measure what the rules were not written for.
+- Do not read a `*_holdout` or `*_blind2` file, or tune a rule on one. They measure what the rules were not written for.
 - Scanners never execute, import or fetch what they read. The guard may only make a decision stricter.
 - Never commit a real secret. Write made-up ones with an escape, for example `"AK\u0049A..."`, so secret scanners ignore them.
 

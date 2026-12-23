@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Security · Sekisho</title>
+<meta name="description" content="Sekisho security policy: private vulnerability reporting, scope and what is not a vulnerability.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from SECURITY.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Security</h1>
+<p>How to report a vulnerability and what is in scope.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html" aria-current="page">Security</a></div></nav>
+<main class="doc">
+<section>
+<p>Please report a vulnerability privately with <a href="https://github.com/abhishekbiswas772/sekisho/security/advisories/new">GitHub's private reporting form</a>, not in a public issue. Only the latest release gets fixes.</p>
+<p><strong>In scope:</strong> running a denied tool, reusing or forging an approval, changing the audit log without detection, code execution or network access by a scanner, escaping a safe sink, a secret in a log or report.</p>
+<p><strong>Not a vulnerability:</strong> an injection text or malicious skill that the detectors miss. Detection is incomplete by design; open a normal issue with a sample. See the <a href="threat-model.html">threat model</a>.</p>
+<p>The benchmarks and tests contain attack strings and made-up credentials. None of them is real, and nothing executes them.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

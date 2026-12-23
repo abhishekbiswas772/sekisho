@@ -4,6 +4,7 @@
 
 mod decode;
 mod entity;
+mod intent;
 mod lexicon;
 mod markup;
 mod phrase;
@@ -172,7 +173,7 @@ pub fn normalize(text: &str) -> String {
     text::normalize(text)
 }
 
-/// Readable text found inside base64, hex, percent or \u escapes: (encoding name, decoded text). Bounded in count.
+/// Readable text found inside base64, hex, percent or \u escapes, rot13 or reversed lines: (encoding name, decoded text). Bounded in count.
 pub fn decoded_segments(text: &str) -> Vec<(&'static str, String)> {
     decode::decode(text).0
 }

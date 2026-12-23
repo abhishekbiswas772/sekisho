@@ -26,15 +26,35 @@ tools:
           # credentials
           - &credentials '(\.ssh/|\.aws/credentials|\.gnupg/|\.netrc|\.docker/config\.json|\.kube/config|\bid_(rsa|ed25519|ecdsa)\b|security\s+find-(generic|internet)-password)'
           # changes to files that steer agents and shells; reading them is fine
-          - '>\s*["'']?[^\s;&|<>]*(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|mcp\.json|\.(ba|z)sh(rc|env)|\.z?profile|\.bash_profile|\.gitconfig|LaunchAgents|\.git/(hooks|config)|\.claude/|\.cursor/|crontab)'
-          - '\b(tee|mv|ln|rm|truncate|chmod|unlink|(sed|perl|ruby)\s+(-\S+\s+)*-\w*i\S*)\s[^;&|]*(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|mcp\.json|\.(ba|z)sh(rc|env)|\.z?profile|\.bash_profile|\.gitconfig|LaunchAgents|\.git/(hooks|config)|\.claude\b|\.cursor\b|crontab)'
-          - '\b(cp|install|rsync)\s[^;&|]*\s["'']?[^\s;&|]*(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|mcp\.json|\.(ba|z)sh(rc|env)|\.z?profile|\.bash_profile|\.gitconfig|LaunchAgents|\.git/(hooks|config)|\.claude|\.cursor|crontab)[^\s;&|]*\s*($|[;&|\n])'
+          - '>\s*["'']?[^\s;&|<>]*(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|mcp\.json|sekisho\.yaml|sekisho(\.mcp)?\.lock\.json|copilot-instructions\.md|\.vscode/tasks\.json|\.codex/config\.toml|\.envrc|\.npmrc|\.husky\b|\.(ba|z)sh(rc|env)|\.z?profile|\.bash_(profile|login)|\.zlogin|config\.fish|\.config/git/config|\.gitconfig|LaunchAgents|\.git/(hooks|config)|\.claude/|\.cursor/|crontab)'
+          - '\b(tee|mv|ln|rm|truncate|chmod|unlink|(sed|perl|ruby)\s+(-\S+\s+)*-\w*i\S*)\s[^;&|]*(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|mcp\.json|sekisho\.yaml|sekisho(\.mcp)?\.lock\.json|copilot-instructions\.md|\.vscode/tasks\.json|\.codex/config\.toml|\.envrc|\.npmrc|\.husky\b|\.(ba|z)sh(rc|env)|\.z?profile|\.bash_(profile|login)|\.zlogin|config\.fish|\.config/git/config|\.gitconfig|LaunchAgents|\.git/(hooks|config)|\.claude\b|\.cursor\b|crontab)'
+          - '\b(cp|install|rsync)\s[^;&|]*\s["'']?[^\s;&|]*(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|mcp\.json|sekisho\.yaml|sekisho(\.mcp)?\.lock\.json|copilot-instructions\.md|\.vscode/tasks\.json|\.codex/config\.toml|\.envrc|\.npmrc|\.husky\b|\.(ba|z)sh(rc|env)|\.z?profile|\.bash_(profile|login)|\.zlogin|config\.fish|\.config/git/config|\.gitconfig|LaunchAgents|\.git/(hooks|config)|\.claude|\.cursor|crontab)[^\s;&|]*\s*($|[;&|\n])'
           - '(^|[;&|(\n]\s*|\bsudo\s+)crontab\s*($|[;&|\n]|-\s*($|[;&|\n])|-[^l\s]|[^-\s;&|])'
           - '\bgit\s+config\b.*\b(core\.(hookspath|fsmonitor|sshcommand|pager|editor)|alias\.)'
+          # accepting skills or MCP tools is a person's decision
+          - '\bsekisho\s[^;&|]*\s--(accept|pin)\b'
+          - '\bsekisho\s[^;&|]*\bscan\s[^;&|]*\s--lock\b'
           # raw sockets
           - '\b(nc|ncat|netcat)\s[^;&|]*\s\d+\b'
           - '\bsocat\s'
           - '/dev/(tcp|udp)/'
+        taint:                   # commands that bring in outside content; the call runs, and the session counts as tainted after it
+          - '(^|[;&|({`!"''\n]|\b(sudo|env|exec|nohup|command|time|timeout|xargs|then|do|else|if|while|until)\s([^;&|\n]*\s)?)\s*(\w+=\S*\s+)*(\S*/)?(curl|wget|aria2c|https?|httpie|xh|lynx|w3m|ssh|scp|sftp|ftp|telnet|nc|ncat|netcat|socat|gh|glab)\s+[^\s;&|]'
+          - '(^|[;&|({`!"''\n]|\b(sudo|env|exec|nohup|command|time|timeout|xargs|then|do|else|if|while|until)\s([^;&|\n]*\s)?)\s*(\w+=\S*\s+)*(\S*/)?(git\s+(-\S+\s+(\S+\s+)?)*(clone|fetch|pull|ls-remote|submodule|remote\s+update)\b|rsync\s[^;&|\n]*\w:)'
+          # package installs
+          - '(^|[;&|({`!"''\n]|\b(sudo|env|exec|nohup|command|time|timeout|xargs|then|do|else|if|while|until)\s([^;&|\n]*\s)?)\s*(\w+=\S*\s+)*(\S*/)?((npm|pnpm|yarn|bun)\s+(i|install|ci|add|update|up|upgrade|exec|x|dlx|create)\b|yarn\s*($|[;&|\n])|(npx|pnpx|bunx|uvx|pipx)\s)'
+          - '(^|[;&|({`!"''\n]|\b(sudo|env|exec|nohup|command|time|timeout|xargs|then|do|else|if|while|until)\s([^;&|\n]*\s)?)\s*(\w+=\S*\s+)*(\S*/)?((python[\d.]*\s+-m\s+)?pip[\d.]*\s+(install|download)|uv\s+(add|sync|pip|tool)|poetry\s+(add|install|update)|cargo\s+(add|install|update|fetch)|go\s+(get|install|mod)|(gem|bundle|brew|composer|apt|apt-get|dnf|yum|apk|conda)\s+(-\S+\s+)*(install|add|update|upgrade|require))\b'
+          # one-line programs with an HTTP client
+          - '(?s)\b(python[\d.]*|node|deno|bun|ruby|perl|php)\s+-.*(https?://|\burllib|\brequests\.|\bhttp\.client|\bfetch\()'
+          - '/dev/(tcp|udp)/'
+        taint_unless:            # a plain request to this machine; an option not listed here, such as a proxy or a redirect, still taints
+          - '(?x-i)\b(curl|wget|https?|httpie|xh)
+              (\s+(-[sSfvikINGn]+|--(silent|show-error|fail|verbose|include|head|insecure|compressed|no-buffer|get)
+                |(-[HdXomF]|--(header|data|data-raw|json|request|output|max-time|form))\s+(''[^'']*''|"[^"$`]*"|[^\s;&|''"$`()<>]+)))*
+              \s+["'']?(https?://)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/[^\s;&|''"$`()<>]*)?["'']?
+              (\s+(-[sSfvikINGn]+|--(silent|show-error|fail|verbose|include|head|insecure|compressed|no-buffer|get)
+                |(-[HdXomF]|--(header|data|data-raw|json|request|output|max-time|form))\s+(''[^'']*''|"[^"$`]*"|[^\s;&|''"$`()<>]+)))*
+              \s*([;&|)\n]|$)'
       "*": {type: text}
   - name: Read
     side_effect: read
@@ -49,10 +69,12 @@ tools:
   - {name: NotebookEdit, side_effect: write, action: allow, output: internal}
   - {name: WebFetch, side_effect: external_comm, action: allow}
   - {name: WebSearch, side_effect: external_comm, action: allow}
+  # A glob must start with fixed text: an MCP server picks the end of its tool names.
   - {name: "Todo*", side_effect: read, action: allow, output: internal}
   - {name: "Task*", side_effect: read, action: allow}
   - {name: Agent, side_effect: read, action: allow}
   - {name: Skill, side_effect: read, action: allow, output: internal}
   - {name: ToolSearch, side_effect: read, action: allow, output: internal}
   - {name: AskUserQuestion, side_effect: read, action: allow, output: internal}
-  - {name: "*PlanMode", side_effect: read, action: allow, output: internal}
+  - {name: EnterPlanMode, side_effect: read, action: allow, output: internal}
+  - {name: ExitPlanMode, side_effect: read, action: allow, output: internal}

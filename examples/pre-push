@@ -14,7 +14,7 @@ while read -r _ref sha _remote_ref _remote_sha; do
     # checkout-index, not git archive: archive leaves out files marked export-ignore.
     GIT_INDEX_FILE="$work/index" git read-tree "$sha" && GIT_INDEX_FILE="$work/index" git checkout-index -a --prefix="$tree/" || exit 1
     cd "$tree" || exit 1
-    sekisho scan all . >&2 || status=1
+    sekisho scan all . --no-skip --require-lock --no-report >&2 || status=1
     cd "$OLDPWD" || exit 1
 done
 

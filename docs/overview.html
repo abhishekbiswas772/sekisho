@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Overview · Sekisho</title>
+<meta name="description" content="Overview of Sekisho: features, benchmark results, privacy and steps to add it to your project.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from README.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Overview</h1>
+<p>What Sekisho does, how well it works and how to add it to your project.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html" aria-current="page">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<figure class="shot"><img src="assets/scan.svg" width="760" alt="Terminal: sekisho scan all finds a malicious skill, a command injection and an unpinned MCP server"></figure>
+<section>
+<h2 id="quick-start">Quick start</h2>
+<pre><code class="language-sh">cargo install --locked --git https://github.com/abhishekbiswas772/sekisho sekisho
+
+cd your-project
+sekisho scan all</code></pre>
+<p>This also writes <code>sekisho-report.md</code>: every finding as its own step, most serious first, with the place and the fix.</p>
+<p>No Rust? Download a binary for Linux or macOS from <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a>. Windows works only through WSL.</p>
+</section>
+<section>
+<h2 id="what-it-does">What it does</h2>
+<p>An agent reads web pages, files and skills. Any of them can carry instructions from an attacker, and a model cannot reliably tell them from yours. Sekisho checks what goes in, and puts rules around what comes out.</p>
+<figure class="flow">
+<svg viewBox="0 0 1080 440" role="img" aria-labelledby="flow-title">
+<title id="flow-title">Skills, MCP configs and code pass through sekisho scan, then pre-push and the pull request gate, before reaching the agent. Web pages, files and tool results are screened on the way to the agent. Every agent tool call passes the Sekisho guard, which allows or modifies, asks, or denies.</title>
+<defs><marker id="flow-arrow" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z" class="arrowhead"/></marker></defs>
+<rect class="box" x="8" y="20" width="248" height="48" rx="6"/><text class="lbl" x="132" y="49" text-anchor="middle">Skills, MCP configs, code</text>
+<rect class="box" x="8" y="136" width="248" height="48" rx="6"/><text class="lbl" x="132" y="165" text-anchor="middle">Web pages, files, tool results</text>
+<rect class="box" x="372" y="20" width="196" height="48" rx="6"/><text class="lbl" x="470" y="49" text-anchor="middle">Pre-push and PR gate</text>
+<circle class="box" cx="726" cy="86" r="40"/><text class="lbl" x="726" y="91" text-anchor="middle">Agent</text>
+<path class="edge" d="M256 44H366" marker-end="url(#flow-arrow)"/><text class="elabel" x="311" y="35" text-anchor="middle">sekisho scan</text>
+<path class="edge" d="M568 44L685 76" marker-end="url(#flow-arrow)"/>
+<path class="edge" d="M256 160L682 93" marker-end="url(#flow-arrow)"/><text class="elabel" x="452" y="121" text-anchor="middle">screened</text>
+<path class="edge" d="M726 126V216" marker-end="url(#flow-arrow)"/><text class="elabel" x="738" y="178">every tool call</text>
+<polygon class="box" points="726,222 838,270 726,318 614,270"/><text class="lbl" x="726" y="275" text-anchor="middle">Sekisho guard</text>
+<path class="edge" d="M726 318V340"/><path class="edge" d="M566 340H930"/>
+<path class="edge" d="M566 340V370" marker-end="url(#flow-arrow)"/><text class="elabel" x="576" y="362">allow or modify</text>
+<path class="edge" d="M726 340V370" marker-end="url(#flow-arrow)"/><text class="elabel" x="736" y="362">ask</text>
+<path class="edge" d="M930 340V370" marker-end="url(#flow-arrow)"/><text class="elabel" x="940" y="362">deny</text>
+<rect class="box" x="484" y="374" width="164" height="48" rx="6"/><text class="lbl" x="566" y="403" text-anchor="middle">Tools</text>
+<rect class="box" x="681" y="374" width="90" height="48" rx="6"/><text class="lbl" x="726" y="403" text-anchor="middle">You</text>
+<rect class="box" x="858" y="374" width="144" height="48" rx="6"/><text class="lbl" x="930" y="403" text-anchor="middle">Stopped</text>
+</svg>
+</figure>
+<div class="table-wrap"><table><thead><tr><th></th><th></th></tr></thead><tbody><tr><td><strong>Skill scanner</strong></td><td>Hidden instructions, credential theft, bundled loaders. A lockfile refuses a skill that changed after review.</td></tr><tr><td><strong>Code scanner</strong></td><td>Follows model output through Python into shells, SQL, files, URLs, HTML and <code>eval</code>, and shows the path.</td></tr><tr><td><strong>MCP checks</strong></td><td>Unpinned packages and insecure servers. The proxy refuses a tool whose definition changed.</td></tr><tr><td><strong>Runtime guard</strong></td><td>A YAML policy decides each call: allow, modify, ask or deny. Works with Claude Code, MCP, Python and OWASP ACS.</td></tr><tr><td><strong>Data protection</strong></td><td>Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more.</td></tr><tr><td><strong>Audit log</strong></td><td>Hash-chained, holds no content.</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="add-it-to-your-project">Add it to your project</h2>
+<p><strong>Pull requests.</strong> Add this job, then make the <code>sekisho</code> check required for <code>main</code>:</p>
+<pre><code class="language-yaml">jobs:
+  sekisho:
+    name: sekisho
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: abhishekbiswas772/sekisho@v0.2.0</code></pre>
+<p>If the project has agent skills, commit a <code>sekisho.lock.json</code> (<code>sekisho scan skills . --lock sekisho.lock.json</code>); the check fails without it. Require code owner review for <code>.github/</code> and <code>sekisho.lock.json</code>, or a pull request can change the check it has to pass.</p>
+<p><strong>Before each push.</strong> If you already have a <code>pre-push</code> hook, call this script from it instead:</p>
+<pre><code class="language-sh">curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.0/examples/pre-push
+chmod +x .git/hooks/pre-push</code></pre>
+<p><strong>Claude Code.</strong> Merge the output into <code>.claude/settings.json</code>:</p>
+<pre><code class="language-sh">sekisho hook --print-settings</code></pre>
+<p><strong>Python agents.</strong> Install the wheel from <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a>:</p>
+<pre><code class="language-python">from sekisho import Guard
+
+guard = Guard(&quot;policy.yaml&quot;, &quot;/var/lib/my-agent/sekisho&quot;)
+session = guard.start_session()
+page = guard.call(session, &quot;docs.search&quot;, {&quot;q&quot;: &quot;refund&quot;}, search)  # raises Denied or ApprovalRequired</code></pre>
+<p>The <a href="https://abhishekbiswas772.github.io/sekisho/">developer guide</a> covers the MCP proxy, approvals, policies and SARIF.</p>
+</section>
+<section>
+<h2 id="how-well-it-works">How well it works</h2>
+<p><code>sekisho eval</code> runs every suite. The development sets were written alongside the detectors. The blind sets were written separately, and the people and agents who wrote the detectors did not read them.</p>
+<div class="table-wrap"><table><thead><tr><th></th><th>Development</th><th>Blind</th></tr></thead><tbody><tr><td>Python flaws found</td><td>54 of 54</td><td><strong>30 of 30</strong></td></tr><tr><td>Personal data and secrets found</td><td>56 of 56</td><td><strong>48 of 49</strong></td></tr><tr><td>Malicious skills blocked</td><td>72 of 72</td><td><strong>13 of 20</strong></td></tr><tr><td>Injection texts caught</td><td>266 of 290</td><td><strong>53 of 100</strong></td></tr><tr><td>False alarms: Python / data / skills / texts</td><td>0 of 52 / 0 of 41 / 0 of 55 / 0 of 300</td><td>0 of 30 / 1 of 40 / 1 of 20 / 6 of 100</td></tr></tbody></table></div>
+<p>The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10. The text set is new.</p>
+<div class="warn"><p class="warn-title">Important</p><p>Sekisho does not prevent prompt injection, and a clean scan is not proof that a skill is safe. Text and skill detection miss many attacks they were not written for. That is why the guard, the lockfile and MCP pinning do not depend on it.</p></div>
+</section>
+<section>
+<h2 id="privacy">Privacy</h2>
+<p>Scans open no socket and start no program; CI traces a scan to check this. One command sends data out, and only when you ask: <code>sekisho triage report.json --send-to-typesafe</code> sends redacted findings to a hosted model that can reorder your review queue and nothing else.</p>
+</section>
+<section>
+<h2 id="contributing">Contributing</h2>
+<p>Missed attacks and false alarms are the most useful reports. See <a href="contributing.html">CONTRIBUTING.md</a>, and <a href="security.html">SECURITY.md</a> for vulnerabilities.</p>
+<p>Licensed under <a href="https://github.com/abhishekbiswas772/sekisho/blob/main/LICENSE">Apache-2.0</a>. The schemas in <code>crates/sekisho/tests/acs_schema</code> come from the OWASP Agent Control Standard under the same license.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

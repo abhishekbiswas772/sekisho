@@ -4,11 +4,13 @@
 
 mod calls;
 mod catalog;
+mod files;
 mod flow;
 mod project;
 mod solve;
 mod walk;
 
+pub use files::Skips;
 use flow::{Family, Taint};
 use project::Project;
 use regex::Regex;
@@ -23,8 +25,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::LazyLock;
 use time::macros::format_description;
-use time::{Date, OffsetDateTime};
-use walkdir::{DirEntry, WalkDir};
+use time::{Date, Duration, OffsetDateTime};
 
 const MAX_FILE: usize = 2_000_000;
 /// Syntax trees take many times the size of the source.
@@ -32,9 +33,8 @@ const MAX_TOTAL: usize = 48_000_000;
 /// Nesting of the syntax tree. The stack below is sized for far more, in debug builds too.
 const MAX_DEPTH: u32 = 1500;
 const STACK: usize = 512 << 20;
-const SKIP_DIRS: &[&str] = &[".git", ".hg", ".venv", "venv", "node_modules", "__pycache__", ".tox", ".nox", "site-packages", ".mypy_cache"];
-/// Usually output, but also ordinary package names.
-const BUILD_DIRS: &[&str] = &["build", "dist"];
+/// The longest an inline suppression may still run.
+const MAX_IGNORE_DAYS: i64 = 180;
 const RULE: &str = "SEK-P2X-900";
 /// Message of the only finding when a tree holds no Python at all.
 pub const NO_PYTHON: &str = "no Python files found";
@@ -43,90 +43,16 @@ fn incomplete(path: &str, line: usize, why: impl Into<String>) -> Finding {
     Finding::new(RULE, "incomplete", Severity::Medium, path, line, why).incomplete()
 }
 
-/// Scans a file or a directory tree. Symlinks that lead out of the tree are reported, not followed.
+/// `scan_path_with` and the default skips.
 pub fn scan_path(root: &Path) -> Vec<Finding> {
-    let (mut files, mut findings, mut total) = (BTreeMap::new(), Vec::new(), 0usize);
-    let skipped = std::cell::RefCell::new(Vec::new());
-    let skip = |e: &DirEntry| {
-        let name = e.file_name().to_string_lossy();
-        let build = BUILD_DIRS.contains(&&*name) && !e.path().join("__init__.py").exists();
-        let skip = e.depth() > 0 && e.file_type().is_dir() && (build || SKIP_DIRS.contains(&&*name));
-        if skip {
-            skipped.borrow_mut().push(e.path().display().to_string());
-        }
-        !skip
-    };
-    let canonical = root.canonicalize().ok();
-    let mut seen = false;
-    for entry in WalkDir::new(root).sort_by_file_name().into_iter().filter_entry(skip) {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(e) => {
-                findings.push(incomplete(&e.path().unwrap_or(root).display().to_string(), 0, "cannot be read, not analysed"));
-                seen = true;
-                continue;
-            }
-        };
-        let (path, shown) = (entry.path(), entry.path().display().to_string());
-        let python = path.extension().is_some_and(|e| e == "py" || e == "pyw");
-        let single = entry.depth() == 0;
-        if entry.path_is_symlink() && !single {
-            let target = path.canonicalize().ok().filter(|t| canonical.as_ref().is_some_and(|root| t.starts_with(root)));
-            let hidden = |t: &Path| t.components().any(|c| c.as_os_str().to_str().is_some_and(|c| SKIP_DIRS.contains(&c) || BUILD_DIRS.contains(&c)));
-            match target {
-                // A directory inside the tree is walked under its own name.
-                Some(t) if t.is_dir() && !hidden(t.strip_prefix(canonical.as_deref().unwrap_or(root)).unwrap_or(&t)) => continue,
-                Some(t) if t.is_file() && python => {}
-                Some(t) if t.is_file() => continue,
-                _ if python || path.is_dir() => {
-                    findings.push(incomplete(&shown, 0, "symlink out of the scanned tree, not followed"));
-                    seen = true;
-                    continue;
-                }
-                _ => continue,
-            }
-        } else if entry.file_type().is_dir() || !(python || single) {
-            continue;
-        }
-        seen = true;
-        let size = match std::fs::metadata(path) {
-            Ok(m) if m.is_file() => m.len(),
-            _ => {
-                findings.push(incomplete(&shown, 0, "not a regular file, not analysed"));
-                continue;
-            }
-        };
-        if size > MAX_FILE as u64 {
-            findings.push(incomplete(&shown, 0, "file too large, not analysed"));
-            continue;
-        }
-        if total + size as usize > MAX_TOTAL {
-            findings.push(incomplete(&shown, 0, "project too large, file not analysed"));
-            continue;
-        }
-        match std::fs::read(path) {
-            Ok(bytes) => {
-                total += bytes.len();
-                let text = String::from_utf8(bytes).unwrap_or_else(|e| {
-                    findings.push(incomplete(&shown, 0, "not UTF-8, some text was replaced"));
-                    String::from_utf8_lossy(e.as_bytes()).into_owned()
-                });
-                files.insert(shown, text);
-            }
-            Err(e) => findings.push(incomplete(&shown, 0, format!("not analysed: {e}"))),
-        }
-    }
-    if !seen {
-        findings.push(incomplete(&root.display().to_string(), 0, NO_PYTHON));
-    }
-    findings.extend(
-        skipped
-            .into_inner()
-            .into_iter()
-            .map(|d| Finding::new(RULE, "skipped", Severity::Info, d, 0, "directory of installed or generated files, not analysed")),
-    );
-    findings.extend(scan_sources(&files));
-    findings
+    scan_path_with(root, Skips::Default)
+}
+
+/// Scans a file or a directory tree. Symlinks that lead out of the tree are reported, not followed.
+pub fn scan_path_with(root: &Path, skips: Skips) -> Vec<Finding> {
+    let mut files = files::collect(root, skips);
+    files.findings.extend(scan_sources(&files.sources));
+    files.findings
 }
 
 /// Scans sources by path. Modules may import one another.
@@ -148,6 +74,12 @@ fn analyse(files: &BTreeMap<String, String>, today: Date) -> Vec<Finding> {
             continue;
         }
         total += text.len();
+        if text.contains('\0') {
+            findings.push(incomplete(path, 0, "holds null bytes, Python may read it differently"));
+        }
+        if let Some(name) = foreign_encoding(text) {
+            findings.push(incomplete(path, 0, format!("declares the encoding {}, so Python runs other code than was analysed", clip(name))));
+        }
         // The parser is not ours: a panic in it costs one file, not the scan.
         match catch_unwind(AssertUnwindSafe(|| parse(text))) {
             Ok(Ok((tree, errors))) => {
@@ -174,6 +106,39 @@ fn analyse(files: &BTreeMap<String, String>, today: Date) -> Vec<Finding> {
     }
     findings.extend(report(&project, &state, today));
     findings
+}
+
+/// The encoding of a PEP 263 comment, unless it leaves ASCII text as it is written.
+fn foreign_encoding(text: &str) -> Option<&str> {
+    static COOKIE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t\x0c]*#.*?coding[:=][ \t]*([-\w.]+)").expect("static pattern"));
+    static BLANK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t\x0c]*(?:#|$)").expect("static pattern"));
+    const SAME: &[&str] = &[
+        "utf-8",
+        "utf8",
+        "u8",
+        "utf",
+        "cp65001",
+        "ascii",
+        "us-ascii",
+        "646",
+        "latin-1",
+        "latin1",
+        "latin",
+        "l1",
+        "iso-8859-1",
+        "iso8859-1",
+        "8859",
+        "cp819",
+        "iso-latin-1",
+    ];
+    let mut lines = text.split('\n').flat_map(|l| l.strip_suffix('\r').unwrap_or(l).split('\r'));
+    let (first, second) = (lines.next()?, lines.next().unwrap_or(""));
+    let cookie = COOKIE.captures(first).or_else(|| BLANK.is_match(first).then(|| COOKIE.captures(second)).flatten())?;
+    let name = cookie.get(1)?.as_str();
+    let plain = name.to_ascii_lowercase().replace('_', "-");
+    // CPython reads any `utf-8-...` as UTF-8, and likewise for Latin-1.
+    let same = SAME.contains(&&*plain) || ["utf-8-", "latin-1-", "iso-8859-1-", "iso-latin-1-"].iter().any(|p| plain.starts_with(p));
+    (!same).then_some(name)
 }
 
 /// The tree, and the offset of the first syntax error if there is one.
@@ -278,9 +243,6 @@ fn report(project: &Project, state: &State, today: Date) -> Vec<Finding> {
         let (rule, category, fix) = RULES[family as usize];
         let module = &project.modules[module as usize];
         let code = module.line_text(line);
-        if suppressed(code, rule, today) {
-            continue;
-        }
         let rank = |r: &&Route| (std::cmp::Reverse(confidence(&state.sources[r.0 as usize], r.1, r.2)), r.2.via.len(), r.0);
         let Some((id, hit, taint)) = routes.iter().min_by_key(rank) else { continue };
         let source = &state.sources[*id as usize];
@@ -312,6 +274,14 @@ fn report(project: &Project, state: &State, today: Date) -> Vec<Finding> {
             Finding::new(rule, category, severity, module.path.clone(), line as usize, format!("model output reaches {}.{note}", clip(&hit.name)));
         finding = finding.evidence(clip(code)).fix(fix);
         (finding.confidence, finding.trace) = (confidence, trace);
+        match suppression(code, rule, today) {
+            Some((owner, until)) if until <= today + Duration::days(MAX_IGNORE_DAYS) => {
+                finding.severity = Severity::Low;
+                finding.message = format!("suppressed by {} until {until}: {}", clip(owner), finding.message);
+            }
+            Some(_) => finding.message += &format!(" Its suppression was refused: it runs for more than {MAX_IGNORE_DAYS} days."),
+            None => {}
+        }
         out.push(finding);
     }
     out
@@ -321,9 +291,11 @@ fn clip(text: &str) -> String {
     text.chars().take(200).collect()
 }
 
-/// `# sekisho: ignore[RULE] owner=name until=YYYY-MM-DD` on the sink line, until it expires.
-fn suppressed(line: &str, rule: &str, today: Date) -> bool {
+/// Owner and last day of `# sekisho: ignore[RULE] owner=name until=YYYY-MM-DD` on the sink line, unless it has expired.
+fn suppression<'t>(line: &'t str, rule: &str, today: Date) -> Option<(&'t str, Date)> {
     static IGNORE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"#\s*sekisho:\s*ignore\[([\w-]+)\]\s+owner=(\S+)\s+until=([0-9]{4}-[0-9]{2}-[0-9]{2})(?:\s|$)").expect("static pattern"));
-    IGNORE.captures(line).is_some_and(|m| &m[1] == rule && Date::parse(&m[3], format_description!("[year]-[month]-[day]")).is_ok_and(|until| until >= today))
+    let m = IGNORE.captures(line).filter(|m| &m[1] == rule)?;
+    let until = Date::parse(&m[3], format_description!("[year]-[month]-[day]")).ok()?;
+    (until >= today).then_some((m.get(2)?.as_str(), until))
 }

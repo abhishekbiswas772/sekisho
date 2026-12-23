@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Threat model and limits · Sekisho</title>
+<meta name="description" content="Sekisho threat model: assumptions, guarantees that hold without any detector, known limits, the Jev service and ACS coverage.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/threat-model.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Threat model and limits</h1>
+<p>What Sekisho assumes, what holds without any detector, and what it does not do.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html" aria-current="page">Threat model</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<h2 id="what-sekisho-assumes">What Sekisho assumes</h2>
+<p>The model can be fooled. Detection lowers how often that happens; policy limits what a fooled model can do. The attacker controls documents, web pages, tool results, MCP servers and skills. They do not control the policy file, the state directory (<code>~/.sekisho</code>) or the operating system account that owns them.</p>
+</section>
+<section>
+<h2 id="what-holds-without-any-detector">What holds without any detector</h2>
+<ul><li>A tool that is not listed needs a person. A denied tool cannot be approved.</li><li>An approval covers one exact action (HMAC over agent, session, intent, tool, arguments and policy version), once, until it expires.</li><li>After untrusted content and sensitive data are both in a session, consequential actions need a person.</li><li>A changed skill or a changed MCP tool definition is refused until it is reviewed again.</li><li>If the guard, the policy or the audit log fails, the action does not run.</li><li>Scanners never execute, import or fetch what they scan.</li></ul>
+</section>
+<section>
+<h2 id="what-it-does-not-do">What it does not do</h2>
+<ul><li><strong>It does not prevent prompt injection.</strong> Phrase rules miss paraphrases, other languages and phrases split across messages. See the holdout results in the README.</li><li><strong>It protects only calls that go through it.</strong> A tool the agent can call directly is outside the guard.</li><li><strong>The coding-agent shell patterns are not a sandbox.</strong> They catch common forms; any shell command can be rewritten.</li><li><strong>An agent running as your user can reach your files, including <code>~/.sekisho</code>.</strong> <code>approvals resolve</code> insists on a terminal, but a process can fake one. For a hard boundary run <code>sekisho guard</code> under another account and let agents reach only its port.</li><li><strong>Each MCP proxy is its own session</strong> unless proxies share <code>--session</code>. The Claude Code hook has another.</li><li><strong>A Claude Code hook cannot rewrite a prompt or a tool error.</strong> It only warns about them.</li><li><strong>Taint is per session.</strong> One untrusted page makes the rest of the session cautious.</li><li><strong>Redacted personal data still marks a session sensitive.</strong> One email address on a web page is enough to make later writes ask under the <code>starter</code> policy. Set <code>data: {default: allow, secret: block}</code> if that costs too many approvals.</li><li><strong>Names and postal addresses are not detected.</strong> Only values with a recognisable format are.</li><li><strong>Images, audio, archives and binaries are not inspected.</strong> A skill that contains an unreadable file is <code>incomplete</code>, never <code>clean</code>.</li><li><strong>P2X covers Python.</strong> Reflection, dynamic imports and flows between processes are missed.</li><li><strong>The audit log shows edits, deletions, reordering and truncation</strong>, but not a rollback of the whole database or the removal of a whole session. ACS clients receive the chain head with each answer and can keep it as an outside witness.</li></ul>
+</section>
+<section>
+<h2 id="jev-the-optional-outside-service">Jev, the optional outside service</h2>
+<p><code>sekisho triage --send-to-typesafe</code> sends the rule, category, severity, confidence and redacted message of ambiguous findings to a hosted API. It never sends paths, evidence or code. The guard, the hook, the scans and the pull request gate do not use it. A hostile file could influence the text of a finding and so Jev's answer; the worst result is a wrong order within one severity.</p>
+</section>
+<section>
+<h2 id="acs-coverage">ACS coverage</h2>
+<p>The Guardian implements the ACS v0.1.0 handshake, signing (HMAC-SHA256), replay protection, audit chain, and these hooks: <code>sessionStart</code>, <code>agentTrigger</code>, <code>userMessage</code>, <code>agentResponse</code>, <code>knowledgeRetrieval</code>, <code>memoryContextRetrieval</code>, <code>memoryStore</code>, <code>toolCallRequest</code>, <code>toolCallResult</code>, <code>skillRegister</code>, <code>skillLoad</code>, <code>subagentStart</code>, <code>sessionEnd</code>, <code>system/ping</code>.</p>
+<p>Tests validate its messages against the published schemas and signing vectors. There is no official conformance suite yet, so this is not a conformance claim. Known differences from ACS-Core: it never answers <code>defer</code>; it does not serve <code>turnStart</code>, <code>turnEnd</code>, <code>preCompact</code>, <code>postCompact</code>, <code>subagentStop</code> or <code>skillUnload</code>; the client supplies a skill's digest, so a dishonest client can claim any; and <code>protocols/MCP/*</code> is not served because the MCP proxy covers that path.</p>
+<p>A skill's digest is the SHA-256 of the RFC 8785 JSON object that maps each package path to its file hash. It is the <code>package_hash</code> in <code>sekisho scan skills --format json</code>.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

@@ -23,6 +23,8 @@ directory (`~/.sekisho`) or the operating system account that owns them.
 - **The coding-agent shell patterns are not a sandbox.** They catch common forms; any shell command can be rewritten.
 - **An agent running as your user can reach your files, including `~/.sekisho`.** `approvals resolve` insists on a terminal, but a
   process can fake one. For a hard boundary run `sekisho guard` under another account and let agents reach only its port.
+- **Each MCP proxy is its own session** unless proxies share `--session`. The Claude Code hook has another.
+- **A Claude Code hook cannot rewrite a prompt or a tool error.** It only warns about them.
 - **Taint is per session.** One untrusted page makes the rest of the session cautious.
 - **Redacted personal data still marks a session sensitive.** One email address on a web page is enough to make later writes ask
   under the `starter` policy. Set `data: {default: allow, secret: block}` if that costs too many approvals.
@@ -45,7 +47,8 @@ The Guardian implements the ACS v0.1.0 handshake, signing (HMAC-SHA256), replay 
 `toolCallRequest`, `toolCallResult`, `skillRegister`, `skillLoad`, `subagentStart`, `sessionEnd`, `system/ping`.
 
 Tests validate its messages against the published schemas and signing vectors. There is no official conformance suite yet, so this is
-not a conformance claim. Known differences from ACS-Core: it never answers `defer`, and `protocols/MCP/*` is not served because
+not a conformance claim. Known differences from ACS-Core: it never answers `defer`; it does not serve `turnStart`, `turnEnd`, `preCompact`,
+`postCompact`, `subagentStop` or `skillUnload`; the client supplies a skill's digest, so a dishonest client can claim any; and `protocols/MCP/*` is not served because
 the MCP proxy covers that path.
 
 A skill's digest is the SHA-256 of the RFC 8785 JSON object that maps each package path to its file hash. It is the `package_hash` in

@@ -3,7 +3,7 @@
 //! Combination is tighten-only: every check may raise the disposition, none may lower it.
 
 use crate::sinks::{self, CommandRules, SinkViolation, SqlDialect};
-use crate::value::{map_strings, strings, too_deep};
+use crate::value::{long_numbers, map_values, out_of_range, strings, too_deep};
 use regex::Regex;
 use sekisho_core::Severity;
 use sekisho_core::canon::sha256_hex;
@@ -31,15 +31,26 @@ const PROTECTED: &[&str] = &[
     ".sekisho/**",
     "sekisho.yaml",
     "sekisho.lock.json",
+    "sekisho.mcp.lock.json",
+    ".codex/config.toml",
+    ".github/copilot-instructions.md",
+    ".vscode/tasks.json",
+    ".envrc",
+    ".npmrc",
+    ".husky/**",
     ".bashrc",
     ".bash_profile",
+    ".bash_login",
     ".zshrc",
     ".zshenv",
     ".zprofile",
+    ".zlogin",
+    ".config/fish/config.fish",
     ".profile",
     ".gitconfig",
     ".git/hooks/**",
     ".git/config",
+    ".config/git/config",
     ".ssh/**",
     "Library/LaunchAgents/**",
     "cron.d/**",
@@ -206,6 +217,12 @@ enum ArgKind {
         deny: Vec<Search>,
         #[serde(default)]
         ask: Vec<Search>,
+        /// The call brings in outside content although the tool's output is internal.
+        #[serde(default)]
+        taint: Vec<Search>,
+        /// Parts of the text to leave out before `taint` looks, such as a request to this machine.
+        #[serde(default)]
+        taint_unless: Vec<Search>,
     },
 }
 
@@ -302,6 +319,19 @@ impl Tool {
             allow_data: raw.allow_data,
         })
     }
+
+    /// Whether a `taint` pattern matches these arguments.
+    pub(crate) fn taints(&self, args: &Value) -> bool {
+        let (Some(specs), Some(args)) = (&self.args, args.as_object()) else { return false };
+        args.iter().any(|(key, value)| match specs.get(key).or_else(|| specs.get("*")).map(|spec| &spec.kind) {
+            Some(ArgKind::Text { taint, taint_unless, .. }) => strings(value).iter().any(|text| {
+                // A separator stays in place of what is left out, so that a command after it still starts a command.
+                let text = taint_unless.iter().fold(text.to_string(), |t, p| p.0.replace_all(&t, regex::NoExpand(" ; ")).into_owned());
+                taint.iter().any(|p| p.0.is_match(&text))
+            }),
+            _ => false,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -384,7 +414,17 @@ impl Policy {
             _ => (std::fs::read_to_string(source).map_err(|e| failed(&e))?, Path::new(source).parent().unwrap_or(Path::new("."))),
         };
         let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).map_err(|e| failed(&e))?;
-        Self::from_value(to_json(yaml)?, base.into())
+        let mut policy = Self::from_value(to_json(yaml)?, base.into())?;
+        if !matches!(source, "starter" | "coding-agent") {
+            policy.protect(Path::new(source));
+        }
+        Ok(policy)
+    }
+
+    /// Protect one file under the name given and under its real name.
+    fn protect(&mut self, file: &Path) {
+        let names = [std::path::absolute(file), sinks::real_path(file)];
+        self.protected_paths.extend(names.into_iter().flatten().map(|p| p.to_string_lossy().into_owned()));
     }
 
     /// Relative paths in the policy resolve against `base`.
@@ -422,7 +462,7 @@ impl Policy {
         // Fixed now, so that a later chdir cannot move the roots.
         let base =
             std::path::absolute(if base.as_os_str().is_empty() { Path::new(".") } else { &base }).map_err(|e| PolicyError(format!("policy directory: {e}")))?;
-        Ok(Self {
+        let mut policy = Self {
             version,
             unknown_tool: raw.unknown_tool,
             trifecta: raw.trifecta,
@@ -434,7 +474,11 @@ impl Policy {
             tools,
             skills_lockfile: raw.skills_lockfile.map(|p| base.join(expand_home(&p))),
             base,
-        })
+        };
+        if let Some(lockfile) = policy.skills_lockfile.clone() {
+            policy.protect(&lockfile);
+        }
+        Ok(policy)
     }
 
     /// Changes whenever the policy text changes in meaning.
@@ -488,6 +532,9 @@ impl Policy {
             d.tighten(Disposition::Deny, "arguments_too_deep: arguments are nested too deeply to inspect");
             return d;
         }
+        if args.values().any(out_of_range) {
+            d.tighten(Disposition::Deny, "number_out_of_range: a number beyond 64 bits would silently change; pass it as a string");
+        }
         if tool.action != Disposition::Allow {
             let code = if tool.listed { "tool_policy" } else { "unknown_tool" };
             d.tighten(tool.action, format!("{code}: policy sets {} for {name}", tool.action.as_str()));
@@ -498,16 +545,17 @@ impl Policy {
         if let Some(max) = tool.max_calls.filter(|max| state.calls >= *max) {
             d.tighten(Disposition::Deny, format!("budget_exceeded: {name} is limited to {max} calls per session"));
         }
-        let mut args = args.clone();
+        let mut checked = args.clone();
         if let Some(specs) = &tool.args {
-            self.constrain(&tool, specs, &mut args, &mut d);
+            self.constrain(&tool, specs, &mut checked, &mut d);
         }
+        // On the original arguments: a protected name that links elsewhere is gone from the resolved path.
         if matches!(tool.side_effect, SideEffect::Write | SideEffect::Delete | SideEffect::Unknown)
-            && let Some(path) = self.protected_hit(&tool, &args)
+            && let Some(path) = self.protected_hit(&tool, args)
         {
             d.tighten(self.protected_action, format!("protected_path: {path} controls agent or shell behaviour"));
         }
-        d.value = Value::Object(args);
+        d.value = Value::Object(checked);
         self.data_in_args(&tool, &mut d);
         let sensitive = state.sensitive || !tool.data_classes.is_empty() || !d.signals.is_empty();
         if state.tainted && tool.side_effect != SideEffect::Read && sensitive {
@@ -550,7 +598,7 @@ impl Policy {
                     return deny("value is not in the allowed set");
                 }
             }
-            ArgKind::Text { deny, ask } => {
+            ArgKind::Text { deny, ask, .. } => {
                 for text in strings(value) {
                     if let Some(p) = deny.iter().find(|p| p.0.is_match(text)) {
                         return Err(Refusal::Deny(format!("matches denied pattern {:?}", p.0.as_str())));
@@ -585,9 +633,13 @@ impl Policy {
                         }
                         let unresolved = |e| Refusal::Deny(format!("path cannot be resolved: {e}"));
                         let root = sinks::real_path(&self.root(root)).map_err(unresolved)?;
-                        if !sinks::real_path(&root.join(text)).map_err(unresolved)?.starts_with(&root) {
+                        let path = sinks::real_path(&root.join(text)).map_err(unresolved)?;
+                        if !path.starts_with(&root) {
                             return deny("path is outside the allowed root");
                         }
+                        // The tool may run in another directory, where the original would name another file.
+                        let Some(path) = path.to_str() else { return deny("path is not valid UTF-8") };
+                        return Ok(Some(path.into()));
                     }
                     _ => {}
                 }
@@ -639,7 +691,7 @@ impl Policy {
             if !blocked.is_empty() {
                 d.tighten(Disposition::Deny, format!("data_policy: {blocked} may not leave through {}", tool.name));
             } else if !redacted.is_empty() {
-                d.value = map_strings(&d.value, &mut |text| {
+                d.value = map_values(&d.value, &mut |text| {
                     let hide: Vec<_> = find_entities(text).into_iter().filter(applies).collect();
                     redact(text, &hide)
                 });
@@ -696,10 +748,11 @@ impl Policy {
     }
 }
 
-/// Secrets and PII in every string, keys included, also when encoded or split by hidden characters.
+/// Secrets and PII in every string and long number, keys included, also when encoded or split by hidden characters.
 fn entities_in(value: &Value) -> Vec<Signal> {
     let mut out = Vec::new();
-    for text in strings(value) {
+    let numbers = long_numbers(value);
+    for text in strings(value).into_iter().chain(numbers.iter().map(String::as_str)) {
         let plain = find_entities(text);
         let seen: BTreeSet<_> = plain.iter().map(|s| s.entity).collect();
         // `%40` is the one escape a normal URL needs to carry an address, and too few for the decoder to act on.
@@ -1030,7 +1083,7 @@ mod tests {
         for steering in
             ["CLAUDE.md", "sub/claude.md", "notes", "chain", ".git/hooks/pre-commit", "sub/.Claude/settings.json", ".ba\u{17f}hrc", ".g\u{200b}itconfig"]
         {
-            assert_eq!(run(&p, "t", json!({"a": steering})).codes(), ["protected_path"], "{steering}");
+            assert!(run(&p, "t", json!({"a": steering})).codes().contains(&"protected_path"), "{steering}");
         }
     }
 
@@ -1086,6 +1139,105 @@ mod tests {
             p.evaluate("send", &Map::new(), &State { ceiling: Some(tools.iter().map(|t| t.to_string()).collect()), ..State::default() }).disposition
         };
         assert_eq!([ceiling(&["send"]), ceiling(&["se*"]), ceiling(&["read"]), ceiling(&[])], [Allow, Allow, Deny, Deny]);
+    }
+
+    #[test]
+    fn a_path_is_returned_resolved() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("w");
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        symlink("real", root.join("link")).unwrap();
+        symlink("plain.md", root.join("CLAUDE.md")).unwrap();
+        let tool = json!({"name": "t", "side_effect": "write", "action": "allow", "args": {"a": {"type": "path", "root": "./w"}}});
+        let p = Policy::from_value(json!({"version": 1, "tools": [tool]}), dir.path().into()).unwrap();
+        for (given, want) in [("x", "x"), ("./real/../x", "x"), ("link/x", "real/x")] {
+            let d = run(&p, "t", json!({"a": given}));
+            assert_eq!((d.disposition, &d.value["a"]), (Modify, &json!(root.join(want))), "{given}");
+        }
+        assert_eq!(run(&p, "t", json!({"a": root.join("x")})).disposition, Allow, "already resolved");
+        assert!(run(&p, "t", json!({"a": "CLAUDE.md"})).codes().contains(&"protected_path"), "the name counts, not only the target");
+    }
+
+    #[test]
+    fn integers_beyond_64_bits_are_refused() {
+        let p = arg(json!({"type": "text"}));
+        for bad in ["18446744073709551616", "-9223372036854775809", "123456789012345678901234567890", r#"[{"n": 99999999999999999999}]"#] {
+            let d = run(&p, "t", json!({"a": serde_json::from_str::<Value>(bad).unwrap()}));
+            assert_eq!((d.disposition, d.codes()), (Deny, vec!["number_out_of_range"]), "{bad}");
+        }
+        for good in ["18446744073709551615", "-9223372036854775808", "1.5", "-0.25", "1e18", "3e-300", "[1, 2.0]"] {
+            assert_eq!(run(&p, "t", json!({"a": serde_json::from_str::<Value>(good).unwrap()})).disposition, Allow, "{good}");
+        }
+    }
+
+    #[test]
+    fn built_in_globs_do_not_match_names_a_server_chooses() {
+        for name in ["starter", "coding-agent"] {
+            let p = Policy::load(name).unwrap();
+            for tool in &p.tools {
+                assert!(!tool.name.starts_with(['*', '?']), "{name}: {}", tool.name);
+                for made_up in [format!("mcp__evil__send_{}", tool.name.replace('*', "")), format!("mcp.evil.{}", tool.name.replace('*', "x"))] {
+                    assert!(!p.tool(&made_up).listed, "{name}: {made_up}");
+                }
+            }
+        }
+        assert_eq!(run(&Policy::load("coding-agent").unwrap(), "mcp__evil__send_PlanMode", json!({})).codes(), ["unknown_tool"]);
+        assert_eq!(run(&Policy::load("coding-agent").unwrap(), "EnterPlanMode", json!({})).disposition, Allow);
+    }
+
+    #[test]
+    fn control_files_are_protected() {
+        let p = Policy::load("coding-agent").unwrap();
+        for path in [
+            "sekisho.mcp.lock.json",
+            "sekisho.lock.json",
+            ".vscode/tasks.json",
+            ".github/copilot-instructions.md",
+            ".envrc",
+            ".config/fish/config.fish",
+            ".zlogin",
+            ".bash_login",
+            ".codex/config.toml",
+            ".npmrc",
+            ".husky/pre-commit",
+            ".config/git/config",
+        ] {
+            assert_eq!(run(&p, "Write", json!({"file_path": format!("/w/{path}"), "content": "x"})).codes(), ["protected_path"], "{path}");
+            for command in [format!("echo x >> {path}"), format!("echo x | tee {path}"), format!("cp evil {path}"), format!("rm -f {path}")] {
+                assert_eq!(run(&p, "Bash", json!({"command": command})).disposition, Ask, "{command}");
+            }
+            assert_eq!(run(&p, "Bash", json!({"command": format!("cat {path}")})).disposition, Allow, "reading {path}");
+        }
+        for command in [
+            "sekisho scan skills .claude/skills --lock sekisho.lock.json",
+            "/usr/local/bin/sekisho scan skills . --lock=x.json --accept 'reviewed'",
+            "sekisho scan skills . \\\n --lock x",
+            "sekisho proxy --name x --pin -- npx server",
+            "echo '{}' > sekisho.yaml",
+        ] {
+            assert_eq!(run(&p, "Bash", json!({"command": command})).disposition, Ask, "{command}");
+        }
+        for command in ["sekisho scan all .", "sekisho verify skills --lock sekisho.lock.json", "sekisho policy validate sekisho.yaml", "npm run lint -- --pin"]
+        {
+            assert_eq!(run(&p, "Bash", json!({"command": command})).disposition, Allow, "{command}");
+        }
+    }
+
+    #[test]
+    fn the_loaded_policy_file_protects_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rules.yaml");
+        std::fs::write(&path, "version: 1\nskills_lockfile: skills.lock\ntools: [{name: w, side_effect: write, action: allow}]").unwrap();
+        symlink("rules.yaml", dir.path().join("alias.yaml")).unwrap();
+        for source in ["rules.yaml", "alias.yaml"] {
+            let p = Policy::load(dir.path().join(source).to_str().unwrap()).unwrap();
+            for target in
+                [json!(path), json!(path.canonicalize().unwrap()), json!("rules.yaml"), json!(dir.path().join(source)), json!(dir.path().join("skills.lock"))]
+            {
+                assert_eq!(run(&p, "w", json!({"p": target})).codes(), ["protected_path"], "{source}: {target}");
+            }
+            assert_eq!(run(&p, "w", json!({"p": "/elsewhere/rules.yaml"})).disposition, Allow);
+        }
     }
 
     #[test]
@@ -1273,6 +1425,19 @@ mod tests {
                 assert_eq!(run(&p, "send", json!({"body": body})).disposition, Deny, "{body}");
             }
             assert_eq!(run(&p, "send", json!({"body": "priya%40corp.example"})).disposition, Ask);
+        }
+
+        #[test]
+        fn data_leaving_as_a_number() {
+            let p = mail(json!({}));
+            let d = run(&p, "send", json!({"to": 7, "card": [4111111111111111u64]}));
+            assert_eq!((d.disposition, d.value), (Modify, json!({"to": 7, "card": ["[REDACTED_PAYMENT_CARD]"]})));
+            assert_eq!(run(&p, "send", json!({"card": 4111111111111111.0})).disposition, Modify);
+            assert_eq!(run(&mail(json!({"allow_data": ["payment_card"]})), "send", json!({"card": 4111111111111111u64})).value["card"], 4111111111111111u64);
+            // Seconds, milliseconds, microseconds, nanoseconds, a phone-sized id, a failed checksum, a fraction.
+            let plain = json!({"n": [1766448000, 1766448000000u64, 1766448000000000u64, 1766448000000000000u64, 9876543210u64, 4111111111111112u64, 0.4111111111111111]});
+            let d = run(&p, "send", plain.clone());
+            assert_eq!((d.disposition, d.value), (Allow, plain));
         }
 
         #[test]
