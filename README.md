@@ -40,6 +40,7 @@ This also writes `sekisho-report.md`: every finding as its own step, most seriou
 `--no-report` turns that off.
 
 No Rust? Download a binary for Linux or macOS from [Releases](https://github.com/abhishekbiswas772/sekisho/releases/latest).
+The macOS files can appear later than the Linux ones.
 Windows works only through WSL.
 
 **Update:** `sekisho update` installs the latest release, and `sekisho update --check` only looks for one. It checks the download before it

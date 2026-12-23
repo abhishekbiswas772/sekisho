@@ -64,7 +64,7 @@ jobs:
         with: {name: "wheel-${{ matrix.os }}-${{ matrix.target }}", path: dist/*.whl, if-no-files-found: error}
 
   macos:
-    # One job for everything, because GitHub often has no free macOS runner and each job waits for its own.
+    # The release does not wait for this job: macOS runners are often busy. Its files are added when it is done.
     name: Binaries and wheels (macOS)
     needs: version
     runs-on: macos-latest
@@ -72,6 +72,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin --no-self-update && rustup default stable
+      - run: cargo test --workspace --exclude sekisho-py --locked
       - run: |
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --release --locked -p sekisho --target "$target"
@@ -89,7 +90,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [ci, binaries, wheels, macos]
+    needs: [ci, binaries, wheels]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -99,7 +100,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: {path: dist, merge-multiple: true}
+        with: {path: dist, merge-multiple: true, pattern: "{bin,wheel}-*"}
       - run: |
           cargo install --locked cargo-cyclonedx --version 0.5.10
           cargo cyclonedx --manifest-path crates/sekisho/Cargo.toml --format json --override-filename sbom
@@ -113,3 +114,24 @@ jobs:
           awk -v v="## ${GITHUB_REF_NAME#v}" 'index($0, v) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Sekisho $GITHUB_REF_NAME" --notes-file notes.md
+
+  publish-macos:
+    name: Publish (macOS)
+    needs: [publish, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {path: dist, name: macos}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: {subject-path: "dist/*"}
+      - run: |
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS
+          (cd dist && sha256sum ./*) >> SHA256SUMS
+          # The checksums go last, so that they never name a file that is not there yet.
+          gh release upload "$GITHUB_REF_NAME" dist/*
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS --clobber
