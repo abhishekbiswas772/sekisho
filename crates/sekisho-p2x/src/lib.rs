@@ -6,6 +6,7 @@ mod calls;
 mod catalog;
 mod files;
 mod flow;
+mod imports;
 mod notebook;
 mod project;
 mod solve;
@@ -13,6 +14,7 @@ mod walk;
 
 pub use files::{Skips, left_out};
 use flow::{Family, Taint};
+pub use imports::{Imports, sdk_imports};
 use project::Project;
 use regex::Regex;
 use ruff_python_ast::ModModule;

@@ -4,8 +4,10 @@ mod acs;
 mod agents;
 mod baseline;
 mod evals;
+mod evidence;
 mod hook;
 mod init;
+mod inventory;
 mod limit;
 mod mcp;
 mod triage;
@@ -138,6 +140,14 @@ enum Command {
         #[command(subcommand)]
         command: AuditCommand,
     },
+    /// List agent skills, MCP servers and LLM SDKs as a CycloneDX 1.6 file. Nothing is started or fetched. Exits 3 if a part could not be read
+    Inventory {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Write the list to a file
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// Replace this binary with the latest release from GitHub. Policies, approvals and the audit log stay as they are
     Update {
         /// Only say whether a newer release exists
@@ -219,6 +229,15 @@ enum PolicyCommand {
     Explain {
         policy: String,
     },
+    /// Sign a policy file with the key in the state directory. To load it, set SEKISHO_POLICY_KEY to the fingerprint that is printed
+    Sign {
+        policy: PathBuf,
+        /// Must end in .signed.json
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
     /// Run scripted scenarios against a policy. Exits 1 if a step gets another decision than expected
     Test {
         policy: String,
@@ -261,6 +280,23 @@ enum AuditCommand {
         runtime: Runtime,
         #[arg(long)]
         session: Option<String>,
+    },
+    /// Write a signed copy of the audit log that `sekisho audit check` can verify on another machine
+    Export {
+        #[command(flatten)]
+        runtime: Runtime,
+        /// Only this session
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Verify an exported file. Exits 1 if it is not valid, and 3 if it is but --key is missing, so the signer is unknown
+    Check {
+        file: PathBuf,
+        /// Fingerprint of the key you expect. Get it from the exporter, not from the file
+        #[arg(long, value_name = "FINGERPRINT")]
+        key: Option<String>,
     },
 }
 
@@ -576,6 +612,7 @@ fn run(command: Command) -> Result<i32> {
             Ok(0)
         }
         Command::Policy(PolicyCommand::Explain { policy }) => explain(&policy),
+        Command::Policy(PolicyCommand::Sign { policy, output, state }) => evidence::sign_policy(&open("starter", &state)?, &policy, &output),
         Command::Policy(PolicyCommand::Test { policy, cases }) => {
             let result = evals::scenarios(&cases, Some(&policy))?;
             let wrong = result["wrong"].as_array().context("no result")?;
@@ -658,6 +695,9 @@ fn run(command: Command) -> Result<i32> {
             }
             Ok(0)
         }
+        Command::Audit { command: AuditCommand::Export { runtime, session, output } } => evidence::export(&runtime.open()?, session.as_deref(), &output),
+        Command::Audit { command: AuditCommand::Check { file, key } } => evidence::check(&file, key.as_deref()),
+        Command::Inventory { path, output } => inventory::run(&path, output.as_deref()),
         Command::Update { check } => {
             println!("{}", update::run(update::RELEASES, &std::env::current_exe()?, check)?);
             Ok(0)

@@ -1,6 +1,7 @@
 # For an agent that answers support tickets. Copy it and edit the tools; the names are examples.
 # A ticket is written by a stranger. After one is read together with customer data, every change needs a person.
 version: 1
+memory_write: ask_if_tainted # after outside content, what the agent wants to remember needs a person
 unknown_tool: ask
 trifecta: ask
 max_steps: 100               # tool calls per session

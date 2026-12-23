@@ -2,6 +2,7 @@
 # The proxy asks this policy about tools as mcp.<name>.<tool>, and about other requests as mcp.<name>.<method>.
 # Write server names in full: in `mcp.*.resources/read` the star also covers `evil.x`, a name that a server can choose.
 version: 1
+memory_write: ask_if_tainted # after outside content, what the agent wants to remember needs a person
 unknown_tool: ask
 trifecta: ask
 max_calls_per_minute: 60

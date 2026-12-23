@@ -4,6 +4,7 @@ version: 1
 unknown_tool: ask
 trifecta: ask
 protected_action: ask        # edits to CLAUDE.md, shell startup files, .claude/ and similar need a person
+memory_write: ask_if_tainted # after outside content, what the agent wants to remember needs a person
 block_at: {tool_result: high, user_message: never}
 data: {default: allow, secret: redact}
 tools:
@@ -34,6 +35,8 @@ tools:
           # accepting skills or MCP tools is a person's decision
           - '\bsekisho\s[^;&|]*\s--(accept|pin)\b'
           - '\bsekisho\s[^;&|]*\bscan\s[^;&|]*\s--lock\b'
+          # a person signs policies
+          - '\bsekisho\s[^;&|]*\bpolicy\s+(-\S+\s+(\S+\s+)?)*sign\b'
           # raw sockets
           - '\b(nc|ncat|netcat)\s[^;&|]*\s\d+\b'
           - '\bsocat\s'

@@ -3,6 +3,7 @@
 //! Combination is tighten-only: every check may raise the disposition, none may lower it.
 
 use crate::limits::{Budget, Limits};
+use crate::signed;
 use crate::sinks::{self, CommandRules, SinkViolation, SqlDialect};
 use crate::value::{long_numbers, map_values, out_of_range, strings, too_deep};
 use regex::Regex;
@@ -64,6 +65,21 @@ const PROTECTED: &[&str] = &[
     "crontab",
     ".config/autostart/**",
 ];
+
+/// Files that an agent reads back in later sessions. Same syntax as PROTECTED.
+const MEMORY: &[&str] = &[
+    "MEMORY.md",
+    ".claude/projects/*/memory/**",
+    ".claude/agent-memory/**",
+    ".claude/agent-memory-local/**",
+    ".codex/memories/**",
+    ".codeium/windsurf/memories/**",
+    ".serena/memories/**",
+    "memory-bank/**",
+];
+
+/// Fingerprint of the only key whose signed policies may be loaded. While it is set, an unsigned policy file is refused.
+pub const POLICY_KEY: &str = "SEKISHO_POLICY_KEY";
 
 /// Arguments that hold file or message bodies, not paths.
 const PROSE_ARGS: &[&str] = &["content", "body", "text", "old_string", "new_string", "new_source"];
@@ -170,6 +186,16 @@ enum BlockAt {
     Medium,
     High,
     Never,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MemoryWrite {
+    #[default]
+    Allow,
+    AskIfTainted,
+    Ask,
+    Deny,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -360,6 +386,8 @@ struct Raw {
     trifecta: Disposition,
     #[serde(default = "deny")]
     protected_action: Disposition,
+    #[serde(default)]
+    memory_write: MemoryWrite,
     #[serde(default = "five_minutes")]
     approval_ttl_seconds: u64,
     #[serde(default)]
@@ -409,6 +437,7 @@ pub struct Policy {
     trifecta: Disposition,
     protected_action: Disposition,
     protected_paths: Vec<String>,
+    memory_write: MemoryWrite,
     approval_ttl: u64,
     block_at: HashMap<Channel, BlockAt>,
     data: BTreeMap<Entity, DataAction>,
@@ -441,20 +470,37 @@ impl Policy {
         BUILT_IN.iter().any(|(built_in, _)| *built_in == name)
     }
 
-    /// `source` is the name of a built-in policy or a file path.
+    /// `source` is the name of a built-in policy or a file path. A signed policy file needs its key in SEKISHO_POLICY_KEY.
     pub fn load(source: &str) -> Result<Self, PolicyError> {
+        let key = std::env::var_os(POLICY_KEY).map(|key| key.to_string_lossy().into_owned());
+        Self::load_with_key(source, key.as_deref())
+    }
+
+    pub fn load_with_key(source: &str, key: Option<&str>) -> Result<Self, PolicyError> {
         let failed = |e: &dyn std::fmt::Display| PolicyError(format!("cannot read policy {source}: {e}"));
         let built_in = BUILT_IN.iter().find(|(name, _)| *name == source);
         let (text, base) = match built_in {
             Some((_, text)) => (text.to_string(), Path::new(".")),
             None => (std::fs::read_to_string(source).map_err(|e| failed(&e))?, Path::new(source).parent().unwrap_or(Path::new("."))),
         };
-        let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).map_err(|e| failed(&e))?;
-        let mut policy = Self::from_value(to_json(yaml)?, base.into())?;
+        // With a key set, the content of the file must not be able to choose that it needs no signature.
+        let text = if built_in.is_none() && (key.is_some() || source.ends_with(".signed.json")) {
+            let key = key.ok_or_else(|| failed(&format!("it is signed; set {POLICY_KEY} to the fingerprint of the key you trust")))?;
+            let signed = signed::open("policy", &text, Some(key)).map_err(|e| failed(&e))?;
+            signed.content.as_str().ok_or_else(|| failed(&"the signed content is not text"))?.to_string()
+        } else {
+            text
+        };
+        let mut policy = Self::from_yaml(&text, base).map_err(|e| failed(&e))?;
         if built_in.is_none() {
             policy.protect(Path::new(source));
         }
         Ok(policy)
+    }
+
+    pub fn from_yaml(text: &str, base: &Path) -> Result<Self, PolicyError> {
+        let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).map_err(|e| PolicyError(e.to_string()))?;
+        Self::from_value(to_json(yaml)?, base.into())
     }
 
     /// Protect one file under the name given and under its real name.
@@ -519,6 +565,7 @@ impl Policy {
             unknown_tool: raw.unknown_tool,
             trifecta: raw.trifecta,
             protected_action: raw.protected_action,
+            memory_write: raw.memory_write,
             protected_paths: PROTECTED.iter().map(|p| p.to_string()).chain(raw.protected_paths).collect(),
             approval_ttl: raw.approval_ttl_seconds,
             block_at: raw.block_at,
@@ -613,10 +660,13 @@ impl Policy {
             self.constrain(&tool, specs, &mut checked, &mut d);
         }
         // On the original arguments: a protected name that links elsewhere is gone from the resolved path.
-        if matches!(tool.side_effect, SideEffect::Write | SideEffect::Delete | SideEffect::Unknown)
-            && let Some(path) = self.protected_hit(&tool, args)
-        {
-            d.tighten(self.protected_action, format!("protected_path: {path} controls agent or shell behaviour"));
+        if matches!(tool.side_effect, SideEffect::Write | SideEffect::Delete | SideEffect::Unknown) {
+            if let Some(path) = self.path_hit(&tool, args, &self.protected_paths) {
+                d.tighten(self.protected_action, format!("protected_path: {path} controls agent or shell behaviour"));
+            }
+            if let Some(path) = self.path_hit(&tool, args, MEMORY) {
+                self.check_memory(&path, state.tainted, &mut d);
+            }
         }
         d.value = Value::Object(checked);
         self.data_in_args(&tool, &mut d);
@@ -629,6 +679,21 @@ impl Policy {
             d.tighten(to, "lethal_trifecta: untrusted content, sensitive data and a consequential action meet in this session");
         }
         d
+    }
+
+    /// Whether `memory_write` can stop anything.
+    pub fn guards_memory(&self) -> bool {
+        self.memory_write != MemoryWrite::Allow
+    }
+
+    pub(crate) fn check_memory(&self, what: &str, tainted: bool, d: &mut Decision) {
+        let to = match self.memory_write {
+            MemoryWrite::Deny => Disposition::Deny,
+            MemoryWrite::Ask => Disposition::Ask,
+            MemoryWrite::AskIfTainted if tainted => Disposition::Ask,
+            _ => return,
+        };
+        d.tighten(to, format!("memory_write: {what} is agent memory, which later sessions trust"));
     }
 
     fn constrain(&self, tool: &Tool, specs: &BTreeMap<String, Arg>, args: &mut Map<String, Value>, d: &mut Decision) {
@@ -718,7 +783,8 @@ impl Policy {
         self.base.join(expand_home(root))
     }
 
-    fn protected_hit(&self, tool: &Tool, args: &Map<String, Value>) -> Option<String> {
+    /// The first argument that names a file matching one of the patterns, by its own name or by its real one.
+    fn path_hit(&self, tool: &Tool, args: &Map<String, Value>, patterns: &[impl AsRef<str>]) -> Option<String> {
         let specs = tool.args.as_ref();
         let kind = |key: &str| specs.and_then(|s| s.get(key)).map(|a| &a.kind);
         for (key, value) in args.iter().filter(|(key, _)| !PROSE_ARGS.contains(&key.as_str()) && !matches!(kind(key), Some(ArgKind::Text { .. }))) {
@@ -729,7 +795,7 @@ impl Policy {
             for text in strings(value) {
                 let path = expand_home(text);
                 let resolved = sinks::real_path(&root.join(&path)).ok();
-                if is_protected(&path, &self.protected_paths) || resolved.is_some_and(|p| is_protected(&p, &self.protected_paths)) {
+                if is_protected(&path, patterns) || resolved.is_some_and(|p| is_protected(&p, patterns)) {
                     return Some(text.chars().take(200).collect());
                 }
             }
@@ -860,7 +926,7 @@ fn fold(text: &str) -> String {
     strip_hidden(text).to_uppercase().to_lowercase()
 }
 
-fn is_protected(path: &Path, patterns: &[String]) -> bool {
+fn is_protected(path: &Path, patterns: &[impl AsRef<str>]) -> bool {
     let text = fold(&path.to_string_lossy()).replace('\\', "/");
     let mut parts: Vec<&str> = Vec::new();
     for component in Path::new(&text).components() {
@@ -872,7 +938,7 @@ fn is_protected(path: &Path, patterns: &[String]) -> bool {
     }
     let path = format!("/{}", parts.join("/"));
     patterns.iter().any(|pattern| {
-        let pattern = fold(pattern);
+        let pattern = fold(pattern.as_ref());
         let pattern = pattern.trim_start_matches("~/").trim_matches('/');
         match pattern.strip_suffix("/**") {
             Some(dir) => glob(&format!("*/{dir}/*"), &format!("{path}/")),
@@ -1022,6 +1088,8 @@ mod tests {
             "version: 1\nunknown_tool: allow",
             "version: 1\ntrifecta: modify",
             "version: 1\nprotected_action: allow",
+            "version: 1\nmemory_write: modify",
+            "version: 1\nmemory_write: never",
             "version: 1\ntrifecta: off",
             "version: 1\napproval_ttl_seconds: 0",
             "version: 1\napproval_ttl_seconds: 86401",
@@ -1274,6 +1342,42 @@ mod tests {
         }
         assert_eq!(run(&Policy::load("coding-agent").unwrap(), "mcp__evil__send_PlanMode", json!({})).codes(), ["unknown_tool"]);
         assert_eq!(run(&Policy::load("coding-agent").unwrap(), "EnterPlanMode", json!({})).disposition, Allow);
+    }
+
+    #[test]
+    fn memory_writes() {
+        let tool = |name: &str, side_effect: &str| json!({"name": name, "side_effect": side_effect, "action": "allow"});
+        let policy = |setting: &str| {
+            let tools = [tool("w", "write"), tool("d", "delete"), tool("r", "read")];
+            Policy::from_value(json!({"version": 1, "memory_write": setting, "tools": tools}), "/w".into()).unwrap()
+        };
+        let decide = |setting: &str, tool: &str, path: &str, tainted| {
+            let args = json!({"path": path, "content": "see memory-bank/a.md"});
+            policy(setting).evaluate(tool, args.as_object().unwrap(), &State { tainted, ..Default::default() }).disposition
+        };
+        for path in ["memory-bank/notes.md", "/w/src/../memory-bank/a.md", "/w/Memory-Bank/x", "/h/.serena/memories/a.md", "/h/.codex/memories/b"] {
+            assert_eq!([false, true].map(|t| decide("ask_if_tainted", "w", path, t)), [Allow, Ask], "{path}");
+            assert_eq!([false, true].map(|t| decide("allow", "w", path, t)), [Allow, Allow], "{path}");
+            assert_eq!([false, true].map(|t| decide("ask", "d", path, t)), [Ask, Ask], "{path}");
+            assert_eq!(decide("deny", "w", path, false), Deny, "{path}");
+            assert_eq!(decide("deny", "r", path, true), Allow, "reading is not writing");
+        }
+        assert_eq!(decide("deny", "w", "/w/src/memory.rs", true), Allow);
+        // `allow` lifts nothing: these are files that steer agents as well.
+        for path in ["MEMORY.md", "/h/.claude/projects/x/memory/notes.md"] {
+            assert_eq!(decide("allow", "w", path, false), Deny, "{path}");
+        }
+        let built_in = Policy::load_with_key("coding-agent", None).unwrap();
+        let args = json!({"file_path": "/h/.claude/projects/x/memory/notes.md"});
+        let codes = |tainted| {
+            let d = built_in.evaluate("Write", args.as_object().unwrap(), &State { tainted, ..Default::default() });
+            (d.disposition, d.codes().join(" "))
+        };
+        assert_eq!(codes(false), (Ask, "protected_path".into()));
+        assert_eq!(codes(true), (Ask, "protected_path memory_write".into()));
+        for (command, wanted) in [("sekisho policy sign p.yaml --output p.signed.json", Ask), ("sekisho policy validate sign.yaml", Allow)] {
+            assert_eq!(run(&built_in, "Bash", json!({"command": command})).disposition, wanted, "{command}");
+        }
     }
 
     #[test]

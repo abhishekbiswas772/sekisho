@@ -10,10 +10,11 @@
 - Canary tokens: `sekisho canary new`. A tool call that carries one is denied.
 - Policy packs: `support-agent`, `data-analyst` and `mcp-client`.
 - `sekisho audit export` and `audit check`: signed evidence that can be verified on another machine.
-- Signed policies: `sekisho policy sign`, and `--policy-key` to require the signer.
+- Signed policies: `sekisho policy sign`, and `SEKISHO_POLICY_KEY` to require the signer.
 - `sekisho inventory` lists skills, MCP servers and model SDKs as a CycloneDX file.
 - Writes to an agent's memory need approval once the session has seen untrusted content.
-- The Guardian serves all ACS v0.1.0 session, compaction, subagent and skill hooks.
+- The Guardian also serves the ACS hooks for turns, compaction, the end of a subagent and unloading a skill. Storing a memory no longer marks the
+  session as tainted by itself; reading one still does.
 - TypeScript and JavaScript are scanned for model output that reaches dangerous code.
 - Names and postal addresses can be redacted. Off unless a policy names them.
 

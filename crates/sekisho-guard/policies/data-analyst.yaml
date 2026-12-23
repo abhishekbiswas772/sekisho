@@ -1,5 +1,6 @@
 # For an agent that queries a warehouse and writes reports. Copy it and edit the tables, folders and addresses.
 version: 1
+memory_write: ask_if_tainted # after outside content, what the agent wants to remember needs a person
 unknown_tool: ask
 trifecta: ask
 max_steps: 200               # tool calls per session

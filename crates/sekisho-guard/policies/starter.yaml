@@ -2,6 +2,7 @@
 version: 1
 unknown_tool: ask            # ask | deny
 trifecta: ask                # untrusted content + sensitive data + consequential action: ask | deny
+memory_write: ask_if_tainted # writes to agent memory: allow | ask_if_tainted | ask | deny
 approval_ttl_seconds: 300
 block_at:                    # lowest signal severity that withholds content: medium | high | never
   user_message: never        # people may discuss attacks. The Claude Code hook cannot rewrite a prompt, so it only reports hidden characters
