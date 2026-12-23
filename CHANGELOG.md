@@ -10,6 +10,7 @@ First public release.
 - Runtime guard: Claude Code hook, MCP stdio proxy, OWASP ACS v0.1.0 Guardian, one-time approvals and a hash-chained audit log.
 - Python SDK with safe sinks for SQL, files, URLs, commands and Markdown.
 - GitHub Action and pre-push hook.
+- `sekisho update` installs the latest release after checking the download.
 - Optional, off by default: review-queue order from TypeSafe Jev.
 
 Known limits: on blind test sets, text detection caught 53 of 100 attacks and the skill scan blocked 13 of 20 malicious skills.

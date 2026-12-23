@@ -41,6 +41,9 @@ This also writes `sekisho-report.md`: every finding as its own step, most seriou
 No Rust? Download a binary for Linux or macOS from [Releases](https://github.com/abhishekbiswas772/sekisho/releases/latest).
 Windows works only through WSL.
 
+**Update:** `sekisho update` installs the latest release, and `sekisho update --check` only looks for one. It checks the download before it
+replaces anything, and leaves your policies, approvals and audit log alone. Sekisho never looks for updates by itself.
+
 ## What it does
 
 An agent reads web pages, files and skills. Any of them can carry instructions from an attacker, and a model cannot reliably tell them

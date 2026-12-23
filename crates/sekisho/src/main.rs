@@ -5,6 +5,7 @@ mod evals;
 mod hook;
 mod mcp;
 mod triage;
+mod update;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -102,6 +103,12 @@ enum Command {
     Audit {
         #[command(subcommand)]
         command: AuditCommand,
+    },
+    /// Replace this binary with the latest release from GitHub. Policies, approvals and the audit log stay as they are
+    Update {
+        /// Only say whether a newer release exists
+        #[arg(long)]
+        check: bool,
     },
     /// Run the benchmark suites and check the release gates
     Eval {
@@ -542,6 +549,10 @@ fn run(command: Command) -> Result<i32> {
             for e in runtime.open()?.audit_entries(session.as_deref())? {
                 println!("{}", safe(&e.to_string(), 1000));
             }
+            Ok(0)
+        }
+        Command::Update { check } => {
+            println!("{}", update::run(update::RELEASES, &std::env::current_exe()?, check)?);
             Ok(0)
         }
         Command::Eval { suite, json, output } => {

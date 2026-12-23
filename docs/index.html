@@ -19,6 +19,10 @@
 cd your-project
 sekisho scan all</code></pre>
 <p>Without Rust, download a binary from the <a href="https://github.com/abhishekbiswas772/sekisho/releases">releases page</a>. In a clone of the repository, <code>examples/demo.sh</code> shows every feature offline and never executes its samples.</p>
+<h3>Update</h3>
+<pre><code>sekisho update --check   # only look
+sekisho update           # install the latest release</code></pre>
+<p>The download is checked against the release's checksum and started once before it replaces the old binary. If a check fails, the old binary stays. Policies, approvals and the audit log are not touched. The checksum does not protect against a hijacked GitHub account; for that, download the archive and run <code>gh attestation verify FILE -R abhishekbiswas772/sekisho</code>. The Python wheel, the pre-push hook and the GitHub Action have their own versions and are not updated by this command.</p>
 <h3>Exit codes</h3>
 <table><tr><th>Code</th><th>Meaning</th><th>In a pipeline</th></tr>
 <tr><td>0</td><td>Clean, or findings below the limit to review</td><td>Pass</td></tr><tr><td>1</td><td>Blocked</td><td>Stop</td></tr><tr><td>2</td><td>Wrong usage or configuration</td><td>Stop</td></tr><tr><td>3</td><td>Something could not be analysed</td><td>Stop</td></tr></table></section>
