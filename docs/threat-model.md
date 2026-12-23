@@ -9,7 +9,8 @@ directory (`~/.sekisho`) or the operating system account that owns them.
 ## What holds without any detector
 
 - A tool that is not listed needs a person. A denied tool cannot be approved.
-- An approval covers one exact action (HMAC over agent, session, intent, tool, arguments and policy version), once, until it expires.
+- An approval covers one exact action (HMAC over agent, session, intent, tool, arguments, policy version and
+  the reasons shown), once, until it expires.
 - After untrusted content and sensitive data are both in a session, consequential actions need a person.
 - A changed skill or a changed MCP tool definition is refused until it is reviewed again.
 - If the guard, the policy or the audit log fails, the action does not run.
@@ -18,25 +19,28 @@ directory (`~/.sekisho`) or the operating system account that owns them.
 ## What it does not do
 
 - **It does not prevent prompt injection.** Phrase rules miss paraphrases, other languages and phrases split across messages.
-  See the holdout results in the README.
+  See the blind results in the README.
 - **It protects only calls that go through it.** A tool the agent can call directly is outside the guard.
 - **The coding-agent shell patterns are not a sandbox.** They catch common forms; any shell command can be rewritten.
 - **An agent running as your user can reach your files, including `~/.sekisho`.** `approvals resolve` insists on a terminal, but a
   process can fake one. For a hard boundary run `sekisho guard` under another account and let agents reach only its port.
 - **Each MCP proxy is its own session** unless proxies share `--session`. The Claude Code hook has another.
 - **A Claude Code hook cannot rewrite a prompt or a tool error.** It only warns about them.
+- **Most local reads are trusted in Claude Code.** `coding-agent` taints the session for PDFs, saved mail, `node_modules`, `site-packages`,
+  `vendor`, `third_party` and `Downloads`. Any other file, `Grep` and `git log` count as yours, even in a repository you cloned from a stranger.
+  For such a repository, use a policy with `output: untrusted` on `Read`, `Grep` and `Bash`.
 - **Taint is per session.** One untrusted page makes the rest of the session cautious.
 - **Redacted personal data still marks a session sensitive.** One email address on a web page is enough to make later writes ask
   under the `starter` policy. Set `data: {default: allow, secret: block}` if that costs too many approvals.
 - **Names and postal addresses are not detected.** Only values with a recognisable format are.
 - **Images, audio, archives and binaries are not inspected.** A skill that contains an unreadable file is `incomplete`, never `clean`.
-- **P2X covers Python.** Reflection, dynamic imports and flows between processes are missed.
+- **P2X covers Python,** in files and notebooks. Notebook lines that start with `!`, reflection, dynamic imports and flows between processes are missed.
 - **The audit log shows edits, deletions, reordering and truncation**, but not a rollback of the whole database or the removal of a
   whole session. ACS clients receive the chain head with each answer and can keep it as an outside witness.
 
 ## Jev, the optional outside service
 
-`sekisho triage --send-to-typesafe` sends the rule, category, severity, confidence and redacted message of ambiguous findings to a hosted
+`sekisho triage REPORT --send-to-typesafe` sends the rule, category, severity, confidence and redacted message of ambiguous findings to a hosted
 API. It never sends paths, evidence or code. The guard, the hook, the scans and the pull request gate do not use it. A hostile file could
 influence the text of a finding and so Jev's answer; the worst result is a wrong order within one severity.
 

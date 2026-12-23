@@ -550,7 +550,12 @@ impl Scan<'_> {
         let network = rules::network().find(text).map(|m| m.start());
         let reads = rules::credential_read(text);
         if mode != Mode::Snippet {
-            for (name, found) in [("exec", rules::exec().is_match(text)), ("network", network.is_some()), ("credentials", rules::credential(text).is_some())] {
+            for (name, found) in [
+                ("exec", rules::exec().is_match(text)),
+                ("runs generated code", rules::loader().is_match(text)),
+                ("network", network.is_some()),
+                ("credentials", rules::credential(text).is_some()),
+            ] {
                 if found {
                     self.capabilities.insert(name);
                 }

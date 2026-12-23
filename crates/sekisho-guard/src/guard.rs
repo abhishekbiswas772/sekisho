@@ -128,6 +128,11 @@ impl Guard {
         &self.policy
     }
 
+    /// While this file exists, every tool call is denied.
+    pub fn pause_file(&self) -> PathBuf {
+        self.dir.join("paused")
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -237,6 +242,10 @@ impl Guard {
             let ceiling =
                 s.ceiling.map(|c| serde_json::from_str(&c).map_err(|_| GuardError::State("stored capability ceiling is damaged".into()))).transpose()?;
             let mut d = self.policy.evaluate(tool, args, &State { tainted: s.tainted, sensitive: s.sensitive, calls, ceiling });
+            // A folder that cannot be read counts as paused.
+            if self.pause_file().try_exists().unwrap_or(true) {
+                d.tighten(Disposition::Deny, "paused: a person stopped all tool calls; `sekisho resume` allows them again");
+            }
             if s.ended {
                 d.tighten(Disposition::Deny, "session_ended: this session is closed");
             }

@@ -10,6 +10,9 @@ First public release.
 - Runtime guard: Claude Code hook, MCP stdio proxy, OWASP ACS v0.1.0 Guardian, one-time approvals and a hash-chained audit log.
 - Python SDK with safe sinks for SQL, files, URLs, commands and Markdown.
 - GitHub Action and pre-push hook.
+- `sekisho pause` denies every tool call at once, until `sekisho resume`.
+- Jupyter notebooks are scanned.
+- `--accept-until` gives the acceptance of a blocked skill an end date.
 - `sekisho update` installs the latest release after checking the download.
 - Optional, off by default: review-queue order from TypeSafe Jev.
 

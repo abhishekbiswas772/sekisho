@@ -14,7 +14,7 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::{fmt, process};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::{Date, OffsetDateTime, format_description::well_known::Rfc3339};
 use walkdir::WalkDir;
 
 pub use scan::scan_skill;
@@ -59,6 +59,9 @@ pub struct LockEntry {
     pub locked_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted_because: Option<String>,
+    /// Last day of the acceptance, as YYYY-MM-DD in UTC. None means that it does not end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_until: Option<String>,
 }
 
 pub(crate) fn is_skill_md(name: &str) -> bool {
@@ -78,6 +81,11 @@ fn holds_skill(dir: &Path) -> std::io::Result<bool> {
 /// is itself a skill, because agents load those, but links are not searched further. A directory that cannot be listed
 /// is returned too, so that its scan reports the gap.
 pub fn discover(root: &Path) -> Vec<PathBuf> {
+    discover_except(root, |_| false)
+}
+
+/// `discover` without the directories that `skip` picks.
+pub fn discover_except(root: &Path, skip: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut walk = WalkDir::new(root).follow_links(false).sort_by_file_name().into_iter();
     while let Some(entry) = walk.next() {
@@ -89,6 +97,12 @@ pub fn discover(root: &Path) -> Vec<PathBuf> {
                 continue;
             }
         };
+        if path != root && path.is_dir() && skip(&path) {
+            if !path.is_symlink() {
+                walk.skip_current_dir();
+            }
+            continue;
+        }
         if path.is_dir() && holds_skill(&path).unwrap_or(false) {
             if path == root {
                 return vec![path];
@@ -124,8 +138,8 @@ pub fn load_lock(path: &Path) -> Result<Lock, SkillError> {
 }
 
 /// Add clean and review-level skills. Blocked and incomplete ones need a written reason. Returns the names refused.
-/// A skill without a package hash is refused even with a reason: there is nothing to pin.
-pub fn write_lock(path: &Path, reports: &[SkillReport], accept: Option<&str>) -> Result<Vec<String>, SkillError> {
+/// `until` is the last day of that acceptance. A skill without a package hash is refused even with a reason: there is nothing to pin.
+pub fn write_lock(path: &Path, reports: &[SkillReport], accept: Option<&str>, until: Option<Date>) -> Result<Vec<String>, SkillError> {
     let accept = accept.map(str::trim).filter(|reason| !reason.is_empty());
     let mut lock = match fs::symlink_metadata(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Lock { version: 1, skills: BTreeMap::new() },
@@ -155,6 +169,7 @@ pub fn write_lock(path: &Path, reports: &[SkillReport], accept: Option<&str>) ->
                 hosts: r.hosts.clone(),
                 locked_at: locked_at.clone(),
                 accepted_because: accept.filter(|_| needs_reason).map(str::to_string),
+                accepted_until: until.filter(|_| needs_reason).map(|day| day.to_string()),
             },
         );
     }
@@ -184,7 +199,9 @@ pub fn verify_skill(root: &Path, lockfile: &Path) -> Result<Option<String>, Skil
     };
     let (hash, now) = package_hash(root)?;
     if hash == entry.package_hash {
-        return Ok(None);
+        // Both dates are YYYY-MM-DD, so text order is date order.
+        let ended = entry.accepted_until.as_ref().filter(|day| OffsetDateTime::now_utc().date().to_string() > **day);
+        return Ok(ended.map(|day| format!("{name} was accepted until {day}; review it and lock it again")));
     }
     let was = &entry.files;
     let groups = [

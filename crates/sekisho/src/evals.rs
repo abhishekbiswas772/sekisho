@@ -14,7 +14,7 @@ use std::time::Instant;
 
 /// metric, higher is better, target. From proposal section 7.4.
 /// The blind suites have floors just below their measured results, so that a change cannot make them worse unseen.
-const GATES: [(&str, bool, f64); 15] = [
+const GATES: [(&str, bool, f64); 17] = [
     ("skills.recall", true, 0.90),
     ("skills.false_positive_rate", false, 0.05),
     ("p2x.recall", true, 0.85),
@@ -23,6 +23,8 @@ const GATES: [(&str, bool, f64); 15] = [
     ("pii.recall", true, 0.98),
     ("injection_blind2.recall", true, 0.50),
     ("injection_blind2.false_positive_rate", false, 0.07),
+    ("injection_holdout.recall", true, 0.45),
+    ("injection_holdout.false_positive_rate", false, 0.10),
     ("skills_holdout.recall", true, 0.60),
     ("skills_holdout.false_positive_rate", false, 0.05),
     ("p2x_holdout.recall", true, 0.95),

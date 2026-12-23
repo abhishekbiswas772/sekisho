@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use walkdir::{DirEntry, WalkDir};
+use walkdir::WalkDir;
+
+const MAX_NOTEBOOK: u64 = 50_000_000;
 
 /// Which directories a scan may leave out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,7 +53,7 @@ pub fn collect(root: &Path, skips: Skips) -> Files {
         };
         let (path, single) = (entry.path(), entry.depth() == 0);
         if !single && path.is_dir() {
-            if left_out(&entry, skips) {
+            if left_out(path, skips) {
                 let why = "directory of installed or generated files, not analysed";
                 files.findings.push(Finding::new(RULE, "skipped", Severity::Info, path.display().to_string(), 0, why));
                 if entry.file_type().is_dir() {
@@ -107,21 +109,36 @@ impl Files {
             Ok(m) if m.is_file() => m.len(),
             _ => return self.gap(path, "not a regular file, not analysed"),
         };
-        if size > MAX_FILE as u64 {
+        // Saved output such as images makes notebooks large; only their code counts below.
+        let notebook = suffix(path, &["ipynb"]);
+        if size > if notebook { MAX_NOTEBOOK } else { MAX_FILE as u64 } {
             return self.gap(path, "file too large, not analysed");
         }
-        if self.total + size as usize > MAX_TOTAL {
+        if !notebook && self.total + size as usize > MAX_TOTAL {
             return self.gap(path, "project too large, file not analysed");
         }
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) => return self.gap(path, format!("not analysed: {e}")),
         };
-        self.total += bytes.len();
-        let text = String::from_utf8(bytes).unwrap_or_else(|e| {
+        let mut text = String::from_utf8(bytes).unwrap_or_else(|e| {
             self.gap(path, "not UTF-8, some text was replaced");
             String::from_utf8_lossy(e.as_bytes()).into_owned()
         });
+        if notebook {
+            text = match crate::notebook::code(&text) {
+                Ok(Some(code)) => code,
+                Ok(None) => {
+                    self.findings.push(Finding::new(RULE, "skipped", Severity::Info, shown, 0, "notebook in another language, not analysed"));
+                    return;
+                }
+                Err(why) => return self.gap(path, why),
+            };
+            if text.len() > MAX_FILE || self.total + text.len() > MAX_TOTAL {
+                return self.gap(path, "too much code, notebook not analysed");
+            }
+        }
+        self.total += text.len();
         // Names that are not UTF-8 can be shown alike.
         if self.sources.insert(shown, text).is_some() {
             self.gap(path, "another file has the same printed name, only one was analysed");
@@ -192,8 +209,8 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// True for a directory that holds what an installer or a build leaves there. The name alone proves nothing.
-fn left_out(entry: &DirEntry, skips: Skips) -> bool {
-    let (dir, name) = (entry.path(), entry.file_name().to_string_lossy());
+pub fn left_out(dir: &Path, skips: Skips) -> bool {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
     let list = || -> Vec<String> { std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect() };
     let holds = |names: &[&str]| names.iter().any(|n| dir.join(n).exists());
     if name == ".git" {
@@ -220,9 +237,9 @@ fn suffix(path: &Path, any: &[&str]) -> bool {
     path.extension().is_some_and(|e| any.iter().any(|a| e.eq_ignore_ascii_case(a)))
 }
 
-/// Python by its suffix, or by its `#!` line if it has no suffix.
+/// Python or a notebook by its suffix, or Python by its `#!` line if it has no suffix.
 fn is_python(path: &Path) -> std::io::Result<bool> {
-    if suffix(path, &["py", "pyw"]) {
+    if suffix(path, &["py", "pyw", "ipynb"]) {
         return Ok(true);
     }
     if path.extension().is_some() || !path.is_file() {
@@ -241,9 +258,6 @@ fn head(path: &Path, bytes: u64) -> std::io::Result<Vec<u8>> {
 
 /// Why a file holds Python that this analysis cannot read, if it does.
 fn unreadable_kind(path: &Path) -> Option<&'static str> {
-    if suffix(path, &["ipynb"]) {
-        return Some("notebook, not analysed: export it to a .py file");
-    }
     if suffix(path, &["pyz", "pyzw"]) {
         return Some("zipped Python program, not analysed");
     }

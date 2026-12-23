@@ -21,7 +21,7 @@ the action needs a new approval. A rejection holds for the action whatever the r
 | `approval_ttl_seconds` | `300` | How long an approval request, and a granted approval, stay valid |
 | `block_at` | `high`; `user_message: never` | Per channel, the lowest signal severity that withholds content: `medium`, `high`, `never` |
 | `data` | `default: redact`, `secret: block` | Per data type: `allow`, `redact`, `block` |
-| `skills_lockfile` | none | Lockfile that skill loads are checked against |
+| `skills_lockfile` | none | Lockfile that skill loads are checked against. Without it, the Claude Code hook uses the `sekisho.lock.json` of the project that holds the skill, if there is one |
 | `tools` | none | See below |
 
 Channels: `user_message`, `retrieval`, `memory`, `tool_result`, `agent_message`, `model_output`.

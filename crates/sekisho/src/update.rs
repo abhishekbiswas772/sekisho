@@ -77,7 +77,7 @@ pub fn run(releases: &str, exe: &Path, check: bool) -> Result<String> {
     let says = Command::new(&fresh).arg("--version").output().context("the new binary does not start; nothing was changed")?;
     ensure!(says.stdout.trim_ascii() == format!("sekisho {new}").as_bytes(), "the new binary reports another version; nothing was changed");
     std::fs::rename(&fresh, &exe).with_context(|| format!("cannot replace {}", exe.display()))?;
-    Ok(format!("updated sekisho {current} to {new}"))
+    Ok(format!("updated sekisho {current} to {new}\nIf you use the Claude Code hook, compare your settings with `sekisho hook --print-settings`."))
 }
 
 #[cfg(test)]
@@ -117,7 +117,7 @@ mod tests {
         assert!(run(&release(true), &exe, true).unwrap().contains("99.0.0 is available"));
         assert!(format!("{:#}", run(&release(false), &exe, false).unwrap_err()).contains("checksum"));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
-        assert!(run(&release(true), &exe, false).unwrap().ends_with("to 99.0.0"));
+        assert!(run(&release(true), &exe, false).unwrap().contains("to 99.0.0"));
         assert!(std::fs::read_to_string(&exe).unwrap().contains("echo sekisho 99.0.0"));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "temporary files are gone");
     }
