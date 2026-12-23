@@ -15,7 +15,7 @@
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --exclude sekisho-py
 cargo run --release -- eval</code></pre>
-<ul><li>Add a failing test or a benchmark case first, then the fix.</li><li>A new detection rule needs a harmless look-alike in the benchmark, so that false alarms show.</li><li>Do not tune a rule on a <code>*_holdout</code> file. They measure what the rules were not written for.</li><li>Scanners never execute, import or fetch what they read. The guard may only make a decision stricter.</li><li>Never commit a real secret. Write made-up ones with an escape, for example <code>&quot;AK\u0049A...&quot;</code>, so secret scanners ignore them.</li></ul>
+<ul><li>Add a failing test or a benchmark case first, then the fix.</li><li>A new detection rule needs a harmless look-alike in the benchmark, so that false alarms show.</li><li>Do not read a <code>*_holdout</code> or <code>*_blind2</code> file, or tune a rule on one. They measure what the rules were not written for.</li><li>Scanners never execute, import or fetch what they read. The guard may only make a decision stricter.</li><li>Never commit a real secret. Write made-up ones with an escape, for example <code>&quot;AK\u0049A...&quot;</code>, so secret scanners ignore them.</li></ul>
 </section>
 <section>
 <h2 id="release">Release</h2>
