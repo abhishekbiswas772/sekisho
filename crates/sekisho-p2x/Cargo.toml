@@ -1,0 +1,20 @@
+[package]
+name = "sekisho-p2x"
+description = "Taint analysis from model output to dangerous sinks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+sekisho-core.workspace = true
+regex = "1.13.2"
+ruff_python_ast = "0.0.25"
+ruff_python_parser = "0.0.25"
+ruff_text_size = "0.0.25"
+time = { version = "0.3.55", features = ["parsing", "macros"] }
+walkdir = "3.1.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"

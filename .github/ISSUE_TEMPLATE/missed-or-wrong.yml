@@ -1,0 +1,17 @@
+name: Missed attack or false alarm
+description: Sekisho let something bad through, or flagged something fine
+body:
+  - type: markdown
+    attributes: {value: "Remove real secrets and personal data. Report a way to bypass the guard privately, see SECURITY.md."}
+  - type: dropdown
+    id: kind
+    attributes: {label: What happened, options: [Missed attack, False alarm]}
+    validations: {required: true}
+  - type: textarea
+    id: sample
+    attributes: {label: Smallest sample that shows it, render: text}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: "Output of `sekisho --version`"}
+    validations: {required: true}

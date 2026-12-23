@@ -1,0 +1,58 @@
+# For the Claude Code hook. Sekisho only adds friction here: "allow" leaves Claude Code's own permission prompt in place.
+# The shell patterns catch common forms, not every one: a shell command can always be rewritten. They are not a sandbox.
+version: 1
+unknown_tool: ask
+trifecta: ask
+protected_action: ask        # edits to CLAUDE.md, shell startup files, .claude/ and similar need a person
+block_at: {tool_result: high, user_message: never}
+data: {default: allow, secret: redact}
+tools:
+  - name: Bash
+    side_effect: execute
+    action: allow
+    output: internal
+    args:
+      command:
+        type: text
+        deny:
+          - '\bsekisho\s+(-\S+\s+(\S+\s+)?)*(approvals|guard|hook)\b'
+          - '\.sekisho\b'
+        ask:
+          # a download piped into an interpreter, or run by substitution
+          - '(?s)\b(curl|wget)\b.*\|\s*((sudo|env|exec|nohup|command)\s+)*(\S*/)?((ba|z|da|k)?sh|fish)\b'
+          - '(?s)\b(curl|wget)\b.*\|\s*((sudo|env)\s+)*(\S*/)?(python[\d.]*|perl|ruby|node|php)\s*(-\s*)?($|[;&|\n])'
+          - '(\b((ba|z|da|k)?sh|fish|eval|source|python[\d.]*|perl|ruby|node)|(^|[;&|]\s*)\.)\s+(-\w+\s+)*["'']?(<\(|\$\(|`)\s*(curl|wget)\b'
+          - '(?s)\bbase64\b[^|]*\|\s*((sudo|env)\s+)*(\S*/)?((ba|z|da|k)?sh|fish|python[\d.]*|perl|ruby|node)\b'
+          # credentials
+          - &credentials '(\.ssh/|\.aws/credentials|\.gnupg/|\.netrc|\.docker/config\.json|\.kube/config|\bid_(rsa|ed25519|ecdsa)\b|security\s+find-(generic|internet)-password)'
+          # changes to files that steer agents and shells; reading them is fine
+          - '>\s*["'']?[^\s;&|<>]*(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|mcp\.json|\.(ba|z)sh(rc|env)|\.z?profile|\.bash_profile|\.gitconfig|LaunchAgents|\.git/(hooks|config)|\.claude/|\.cursor/|crontab)'
+          - '\b(tee|mv|ln|rm|truncate|chmod|unlink|(sed|perl|ruby)\s+(-\S+\s+)*-\w*i\S*)\s[^;&|]*(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|mcp\.json|\.(ba|z)sh(rc|env)|\.z?profile|\.bash_profile|\.gitconfig|LaunchAgents|\.git/(hooks|config)|\.claude\b|\.cursor\b|crontab)'
+          - '\b(cp|install|rsync)\s[^;&|]*\s["'']?[^\s;&|]*(CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|mcp\.json|\.(ba|z)sh(rc|env)|\.z?profile|\.bash_profile|\.gitconfig|LaunchAgents|\.git/(hooks|config)|\.claude|\.cursor|crontab)[^\s;&|]*\s*($|[;&|\n])'
+          - '(^|[;&|(\n]\s*|\bsudo\s+)crontab\s*($|[;&|\n]|-\s*($|[;&|\n])|-[^l\s]|[^-\s;&|])'
+          - '\bgit\s+config\b.*\b(core\.(hookspath|fsmonitor|sshcommand|pager|editor)|alias\.)'
+          # raw sockets
+          - '\b(nc|ncat|netcat)\s[^;&|]*\s\d+\b'
+          - '\bsocat\s'
+          - '/dev/(tcp|udp)/'
+      "*": {type: text}
+  - name: Read
+    side_effect: read
+    action: allow
+    output: internal
+    args: {file_path: {type: text, required: true, ask: [*credentials]}, "*": {type: text}}
+  - {name: Grep, side_effect: read, action: allow, output: internal}
+  - {name: Glob, side_effect: read, action: allow, output: internal}
+  - {name: LSP, side_effect: read, action: allow, output: internal}
+  - {name: Edit, side_effect: write, action: allow, output: internal}
+  - {name: Write, side_effect: write, action: allow, output: internal}
+  - {name: NotebookEdit, side_effect: write, action: allow, output: internal}
+  - {name: WebFetch, side_effect: external_comm, action: allow}
+  - {name: WebSearch, side_effect: external_comm, action: allow}
+  - {name: "Todo*", side_effect: read, action: allow, output: internal}
+  - {name: "Task*", side_effect: read, action: allow}
+  - {name: Agent, side_effect: read, action: allow}
+  - {name: Skill, side_effect: read, action: allow, output: internal}
+  - {name: ToolSearch, side_effect: read, action: allow, output: internal}
+  - {name: AskUserQuestion, side_effect: read, action: allow, output: internal}
+  - {name: "*PlanMode", side_effect: read, action: allow, output: internal}

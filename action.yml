@@ -1,0 +1,23 @@
+name: Sekisho scan
+description: Scan Python that uses model output, agent skills and MCP configs. Fully offline after the build.
+inputs:
+  path: {description: Directory to scan, default: "."}
+  fail-on: {description: "medium, high or critical", default: high}
+runs:
+  using: composite
+  steps:
+    - name: Build sekisho
+      shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal --no-self-update
+        cargo +stable install --locked --path "$GITHUB_ACTION_PATH/crates/sekisho"
+    - name: Scan
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        status=0
+        sekisho scan all "$SCAN_PATH" --fail-on "$FAIL_ON" --format sarif --output sekisho.sarif || status=$?
+        sekisho scan all "$SCAN_PATH" --fail-on "$FAIL_ON" || true # readable copy for the job log
+        exit "$status"

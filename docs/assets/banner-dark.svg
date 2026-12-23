@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 240" role="img" aria-label="Sekisho, the checkpoint for AI agents">
+<rect width="880" height="240" rx="18" fill="#14161f"/>
+<circle cx="172" cy="112" r="62" fill="#e5432d" opacity=".16"/>
+<g fill="#e5432d"><path d="M62 58q110 22 220 0l5 20q-115 20-230 0z"/><rect x="82" y="98" width="180" height="13"/><path d="M99 84h17l-5 122H92zM228 84h17l7 122h-19z"/><rect x="163" y="80" width="18" height="20"/></g>
+<rect x="60" y="206" width="224" height="4" rx="2" fill="#a8abbb"/>
+<path d="M136 206v-46a36 36 0 0 1 72 0v46z" fill="#f5f3ee" opacity=".12"/><path d="M155 170l13 14 24-29" fill="none" stroke="#f5f3ee" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="338" y="122" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="76" font-weight="750" letter-spacing="-2" fill="#f5f3ee">sekisho</text>
+<text x="342" y="168" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="24" fill="#a8abbb">関所 · the checkpoint for AI agents</text></svg>

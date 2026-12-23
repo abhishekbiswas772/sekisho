@@ -1,0 +1,20 @@
+# Copy to .github/workflows/sekisho.yml in the repository you want to protect.
+# A tag can move. For a stricter setup, replace v0.2.0 with the full commit hash you reviewed.
+name: sekisho
+on: pull_request
+permissions:
+  contents: read
+  security-events: write # only for the optional upload below
+jobs:
+  scan:
+    name: sekisho
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: abhishekbiswas772/sekisho@v0.2.0
+      # Optional: show findings in the pull request. Needs code scanning; the step above is the gate.
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('sekisho.sarif') != ''
+        continue-on-error: true
+        with: {sarif_file: sekisho.sarif}

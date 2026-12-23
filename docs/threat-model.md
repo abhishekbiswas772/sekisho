@@ -1,0 +1,52 @@
+# Threat model and limits
+
+## What Sekisho assumes
+
+The model can be fooled. Detection lowers how often that happens; policy limits what a fooled model can do.
+The attacker controls documents, web pages, tool results, MCP servers and skills. They do not control the policy file, the state
+directory (`~/.sekisho`) or the operating system account that owns them.
+
+## What holds without any detector
+
+- A tool that is not listed needs a person. A denied tool cannot be approved.
+- An approval covers one exact action (HMAC over agent, session, intent, tool, arguments and policy version), once, until it expires.
+- After untrusted content and sensitive data are both in a session, consequential actions need a person.
+- A changed skill or a changed MCP tool definition is refused until it is reviewed again.
+- If the guard, the policy or the audit log fails, the action does not run.
+- Scanners never execute, import or fetch what they scan.
+
+## What it does not do
+
+- **It does not prevent prompt injection.** Phrase rules miss paraphrases, other languages and phrases split across messages.
+  See the holdout results in the README.
+- **It protects only calls that go through it.** A tool the agent can call directly is outside the guard.
+- **The coding-agent shell patterns are not a sandbox.** They catch common forms; any shell command can be rewritten.
+- **An agent running as your user can reach your files, including `~/.sekisho`.** `approvals resolve` insists on a terminal, but a
+  process can fake one. For a hard boundary run `sekisho guard` under another account and let agents reach only its port.
+- **Taint is per session.** One untrusted page makes the rest of the session cautious.
+- **Redacted personal data still marks a session sensitive.** One email address on a web page is enough to make later writes ask
+  under the `starter` policy. Set `data: {default: allow, secret: block}` if that costs too many approvals.
+- **Names and postal addresses are not detected.** Only values with a recognisable format are.
+- **Images, audio, archives and binaries are not inspected.** A skill that contains an unreadable file is `incomplete`, never `clean`.
+- **P2X covers Python.** Reflection, dynamic imports and flows between processes are missed.
+- **The audit log shows edits, deletions, reordering and truncation**, but not a rollback of the whole database or the removal of a
+  whole session. ACS clients receive the chain head with each answer and can keep it as an outside witness.
+
+## Jev, the optional outside service
+
+`sekisho triage --send-to-typesafe` sends the rule, category, severity, confidence and redacted message of ambiguous findings to a hosted
+API. It never sends paths, evidence or code. The guard, the hook, the scans and the pull request gate do not use it. A hostile file could
+influence the text of a finding and so Jev's answer; the worst result is a wrong order within one severity.
+
+## ACS coverage
+
+The Guardian implements the ACS v0.1.0 handshake, signing (HMAC-SHA256), replay protection, audit chain, and these hooks:
+`sessionStart`, `agentTrigger`, `userMessage`, `agentResponse`, `knowledgeRetrieval`, `memoryContextRetrieval`, `memoryStore`,
+`toolCallRequest`, `toolCallResult`, `skillRegister`, `skillLoad`, `subagentStart`, `sessionEnd`, `system/ping`.
+
+Tests validate its messages against the published schemas and signing vectors. There is no official conformance suite yet, so this is
+not a conformance claim. Known differences from ACS-Core: it never answers `defer`, and `protocols/MCP/*` is not served because
+the MCP proxy covers that path.
+
+A skill's digest is the SHA-256 of the RFC 8785 JSON object that maps each package path to its file hash. It is the `package_hash` in
+`sekisho scan skills --format json`.

@@ -1,0 +1,21 @@
+[package]
+name = "sekisho-core"
+description = "Shared types, canonical JSON and detection rail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+hex = "0.4.3"
+hkdf = "0.13.0"
+hmac = "0.13.0"
+html-escape = "0.3.1"
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+unicode-normalization = "0.1.26"
+

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Sekisho developer guide</title>
+<meta name="claude:search" content="Developer documentation for Sekisho, a local command-line tool that scans agent skills, MCP configs and Python LLM code, and guards agent tool calls. Covers install, pre-push hook, pull request gate, Claude Code hook, MCP proxy, Python SDK, policy files, Jev triage and measured limits. A plain docs page with a section list and copyable commands.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#eceaf4);--soft:light-dark(#5a5864,#a5a3b8);--line:light-dark(#d9d9e0,#2c2e42);--code:light-dark(#f3f3f7,#171928);--blue:light-dark(#1d2bd8,#9aa4ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Spectral,"Iowan Old Style",Palatino,Georgia,serif;font-weight:500;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(34px,6vw,52px);margin:0 0 16px}h2{font-size:32px;margin:0 0 14px}h3{font-size:21px;margin:30px 0 8px}
+p,li{max-width:68ch}a{color:var(--blue)}
+.hero{background:#1d2bd8;color:#fff;padding:clamp(32px,6vw,72px) max(5vw,16px)}
+.hero>*,main,nav div{max-width:1080px;margin-inline:auto}.hero p{font-size:18px;margin-block:0 28px}.hero p,.hero h1{max-width:1080px}
+.path{list-style:none;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:3px solid #fff}
+.path li{padding:22px 18px 0 0;position:relative}.path li::before{content:"";position:absolute;top:-10px;left:0;width:17px;height:17px;border-radius:50%;background:#fff}
+.path b{display:block;font:500 21px/1.2 Spectral,"Iowan Old Style",Palatino,Georgia,serif}.path a{color:#fff}.path span{display:block;font-size:15px;margin:4px 0 6px}
+nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:1;padding-inline:max(5vw,16px)}
+nav div{display:flex;gap:22px;overflow-x:auto}nav a{flex:none;padding:12px 0;text-decoration:none;font-size:15px}
+main{padding:0 max(5vw,16px)}@media(min-width:1200px){main{padding-inline:0}}
+section{padding-block:44px;border-bottom:1px solid var(--line)}
+pre{background:var(--code);padding:16px;margin:0;overflow-x:auto;font-size:14px;line-height:1.5;border-radius:4px}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere}pre code{font-size:1em;overflow-wrap:normal}
+.box{margin:12px 0 18px}.box button{display:block;margin:0 0 4px auto;min-height:44px;padding:0 14px;font:inherit;font-size:14px;color:var(--blue);background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--line)}th{color:var(--soft);font-weight:500}
+.warn{border:1px solid var(--blue);padding:14px 18px;border-radius:4px}
+@media(max-width:640px){.path{grid-template-columns:1fr;border-top:0;border-left:3px solid #fff;margin-left:8px}.path li{padding:0 0 18px 22px}.path li::before{top:4px;left:-10px}table{font-size:14px}}
+</style></head><body>
+<header class="hero"><h1>Sekisho developer guide</h1>
+<p>Sekisho checks agent skills, MCP servers and Python code for injection risks, then limits what a fooled agent can do. It runs on your machine and sends nothing out by default.</p>
+<ol class="path">
+<li><b>Install a skill</b><span>Scan it, then lock its hash.</span><a href="#scan">Scan</a></li>
+<li><b>Push</b><span>A git hook checks the pushed commits.</span><a href="#push">Pre-push hook</a></li>
+<li><b>Merge</b><span>A required check blocks the pull request.</span><a href="#merge">PR gate</a></li>
+<li><b>Run the agent</b><span>Policy decides every tool call.</span><a href="#runtime">Runtime guard</a></li></ol></header>
+<nav aria-label="Sections"><div><a href="#start">Start</a><a href="#scan">Scan</a><a href="#push">Pre-push</a><a href="#merge">PR gate</a><a href="#runtime">Runtime</a><a href="#python">Python</a><a href="#policy">Policy</a><a href="#jev">Jev</a><a href="#limits">Limits</a></div></nav>
+<main>
+<section id="start"><h2>Install it and scan something</h2>
+<p>You need Linux or macOS, and Rust 1.100 or later:</p>
+<pre><code>cargo install --locked --git https://github.com/abhishekbiswas772/sekisho sekisho
+cd your-project
+sekisho scan all</code></pre>
+<p>Without Rust, download a binary from the <a href="https://github.com/abhishekbiswas772/sekisho/releases">releases page</a>. In a clone of the repository, <code>examples/demo.sh</code> shows every feature offline and never executes its samples.</p>
+<h3>Exit codes</h3>
+<table><tr><th>Code</th><th>Meaning</th><th>In a pipeline</th></tr>
+<tr><td>0</td><td>Clean, or findings below the limit to review</td><td>Pass</td></tr><tr><td>1</td><td>Blocked</td><td>Stop</td></tr><tr><td>2</td><td>Wrong usage or configuration</td><td>Stop</td></tr><tr><td>3</td><td>Something could not be analysed</td><td>Stop</td></tr></table></section>
+
+<section id="scan"><h2>Scan before you trust</h2>
+<pre><code>sekisho scan all                     # everything in the current project</code></pre>
+<p>This finds Python, skills and MCP configs by itself. If the project has a <code>sekisho.lock.json</code>, it also checks the skills against it. To scan one kind only:</p>
+<pre><code>sekisho scan skills .claude/skills   # agent skill packages
+sekisho scan p2x src                 # Python where model output reaches a shell, SQL, files...
+sekisho scan mcp .mcp.json           # MCP client configuration</code></pre>
+<p>Useful options: <code>--format json|sarif</code>, <code>--output FILE</code>, <code>--fail-on medium|high|critical</code> (default <code>high</code>) and <code>--verbose</code>.</p>
+<h3>Lock the skills you reviewed</h3>
+<pre><code>sekisho scan skills .claude/skills --lock sekisho.lock.json
+sekisho verify .claude/skills --lock sekisho.lock.json</code></pre>
+<p>Commit the lockfile. <code>verify</code> fails when a skill changes or is not in the lockfile. A blocked skill is not locked unless you pass <code>--accept "reason"</code>. Running a Python skill can create <code>__pycache__</code>, which counts as a change.</p></section>
+
+<section id="push"><h2>Check commits before push</h2>
+<p>Run this in the repository you want to protect. If it already has a <code>pre-push</code> hook, call this script from it instead of replacing it.</p>
+<pre><code>curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.0/examples/pre-push
+chmod +x .git/hooks/pre-push</code></pre>
+<p>The hook checks out each pushed commit to a temporary folder and runs <code>sekisho scan all</code> on it. Uncommitted files do not affect it.</p>
+<p>Git hooks are local and <code>git push --no-verify</code> skips them. The hook gives fast feedback; the pull request gate enforces.</p></section>
+
+<section id="merge"><h2>Block the merge in GitHub</h2>
+<ol><li>Copy <code>examples/github-workflow.yml</code> to <code>.github/workflows/sekisho.yml</code> in the repository to protect. For a stricter setup, replace the tag with the full commit hash you reviewed.</li>
+<li>Open one pull request so that GitHub learns the check name.</li>
+<li>In Settings, Rules, Rulesets, add a branch ruleset for <code>main</code>. Require a pull request and require the status check <code>sekisho</code>.</li>
+<li>Require code owner review for the files that could switch the gate off:</li></ol>
+<pre><code># .github/CODEOWNERS
+/.github/            @your-security-team
+/sekisho.lock.json   @your-security-team</code></pre>
+<p>Without step 4, a pull request can edit the workflow or the lockfile and approve itself.</p>
+<h3>Add it to a workflow you already have</h3>
+<p>Add this as one more job under <code>jobs:</code>. The workflow must run on <code>pull_request</code>. Then require the check <code>sekisho</code>.</p>
+<pre><code>  sekisho:
+    name: sekisho
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: abhishekbiswas772/sekisho@v0.2.0</code></pre>
+<h3>Other CI systems</h3>
+<pre><code>sekisho scan all</code></pre></section>
+
+<section id="runtime"><h2>Guard the running agent</h2>
+<h3>Claude Code</h3>
+<pre><code>sekisho hook --print-settings</code></pre>
+<p>Merge the printed block into <code>.claude/settings.json</code>. It checks prompts, tool calls and tool results. Risky calls ask you or are denied, and poisoned results are withheld. If the hook fails, the step is blocked.</p>
+<h3>MCP servers</h3>
+<p>Put the proxy in front of a stdio server. Run it once with <code>--pin</code> to record the tool definitions; after that, a changed definition is refused.</p>
+<pre><code>sekisho proxy --name files --policy policy.yaml --pin -- your-mcp-server --its-args</code></pre>
+<p>The policy sees its tools as <code>mcp.files.&lt;tool&gt;</code>. The server gets only the environment variables you pass with <code>--env NAME</code>.</p>
+<h3>Any other agent</h3>
+<pre><code>sekisho guard --policy policy.yaml --port 8787</code></pre>
+<p>This starts an OWASP ACS v0.1.0 Guardian on loopback. It prints the path of its signing secret.</p>
+<h3>Approvals and audit</h3>
+<pre><code>sekisho approvals list
+sekisho approvals resolve ID
+sekisho audit show
+sekisho audit verify</code></pre>
+<p>An approval covers one exact action, once, until it expires. Use the same <code>--policy</code> and <code>--state</code> as the guard. The audit log holds no content.</p></section>
+
+<section id="python"><h2>Use it from Python</h2>
+<p>Download the wheel for your system from the <a href="https://github.com/abhishekbiswas772/sekisho/releases">releases page</a>, then:</p>
+<pre><code>pip install ./sekisho-0.2.0-*.whl</code></pre>
+<pre><code>from sekisho import ApprovalRequired, Denied, Guard
+from sekisho.sinks import run_command
+
+guard = Guard("policy.yaml", "/var/lib/my-agent/sekisho")
+session = guard.start_session()
+try:
+    page = guard.call(session, "docs.search", {"q": "refund"}, search)
+except ApprovalRequired as e:
+    print(e.decision["approval_id"])   # resolve it, then call again
+except Denied as e:
+    print(e)</code></pre>
+<p><code>sekisho.sinks</code> has safe versions of common sinks: <code>check_sql</code>, <code>open_in_root</code>, <code>fetch</code>, <code>run_command</code>, <code>check_email</code>, <code>safe_markdown</code> and <code>safe_terminal</code>.</p></section>
+
+<section id="policy"><h2>Write a policy</h2>
+<pre><code>version: 1
+unknown_tool: ask
+tools:
+  - {name: docs.search, side_effect: read, action: allow}
+  - {name: crm.read, side_effect: read, action: allow, output: internal, data_classes: [pii]}
+  - name: http.post
+    side_effect: external_comm
+    action: allow
+    args:
+      url: {type: url, hosts: [api.example.com]}
+      body: {type: text}
+  - {name: shell, side_effect: execute, action: deny}</code></pre>
+<pre><code>sekisho policy validate policy.yaml
+echo '{"tool": "shell", "args": {}}' | sekisho policy explain policy.yaml</code></pre>
+<p>Checks only make a decision stricter: allow, modify, ask, deny. When untrusted content and sensitive data are both in a session, consequential actions ask a person. All keys are in <a href="https://github.com/abhishekbiswas772/sekisho/blob/main/docs/policy.md">the policy reference</a>.</p></section>
+
+<section id="jev"><h2>Optional: Jev for the review queue</h2>
+<p class="warn">This sends data out. Jev is a hosted TypeSafe API. For each ambiguous finding, Sekisho sends the rule, category, severity, confidence and redacted message to <code>api.typesafe.ai</code>. Paths, evidence and code stay local. Names are not detected by redaction.</p>
+<pre><code>sekisho scan p2x . --format json --output report.json
+sekisho triage report.json                      # local order, sends nothing
+export TYPESAFE_API_KEY=...
+sekisho triage report.json --send-to-typesafe   # asks jev-1.16.0</code></pre>
+<p>Jev can only move a finding up among findings of the same severity. It cannot change a verdict, a severity, an exit code or a policy decision, and it is not part of the hook or the PR gate. If it fails, you get the local order.</p>
+<h3>Shadow mode and the exit test</h3>
+<p>At first its answers are only logged. To let it change the order, add <code>"confirmed": true</code> or <code>false</code> to at least 50 findings in a private JSON report, with 10 or more of each, then run:</p>
+<pre><code>sekisho triage labelled.json --send-to-typesafe --exit-test</code></pre>
+<p>It passes only if the 95% interval of the gain in average precision over the local order is above zero. A new model version or question needs a new test.</p></section>
+
+<section id="limits"><h2>What it misses</h2>
+<p>These are the first results on test sets written separately from the detectors. The skill and phrase detectors do far worse here than on their development sets, so do not rely on them alone.</p>
+<table><tr><th>Blind test set</th><th>Caught</th><th>False alarms</th></tr>
+<tr><td>Injection phrases</td><td>12 of 60</td><td>4 of 60</td></tr>
+<tr><td>Malicious skills blocked</td><td>10 of 20</td><td>1 of 20</td></tr>
+<tr><td>Python model-output flaws</td><td>30 of 30</td><td>0 of 30</td></tr>
+<tr><td>Personal data and secrets</td><td>48 of 49</td><td>1 of 40</td></tr></table>
+<ul><li>Sekisho does not prevent prompt injection. The policy limits what a fooled model can do, and it holds without any detector.</li>
+<li>A clean skill scan is not proof of safety. Read a skill before you lock it.</li>
+<li>Only calls that pass through the guard are protected.</li><li>The code scan covers Python only.</li></ul>
+<p>The full list is in <a href="https://github.com/abhishekbiswas772/sekisho/blob/main/docs/threat-model.md">the threat model</a>.</p></section>
+</main>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script></body></html>

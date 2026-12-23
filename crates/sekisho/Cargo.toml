@@ -1,0 +1,32 @@
+[package]
+name = "sekisho"
+description = "Local-first injection defense for agent skills, MCP servers and LLM-integrated code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+sekisho-core.workspace = true
+sekisho-guard.workspace = true
+sekisho-skills.workspace = true
+sekisho-p2x.workspace = true
+serde_json = "1.0.157"
+serde_yaml_ng = "0.10.0"
+clap = { version = "4.6.10", features = ["derive"] }
+tiny_http = "0.12.0"
+time = { version = "0.3.55", features = ["parsing", "formatting"] }
+uuid = { version = "1.30.0", features = ["v4"] }
+subtle = "2.6.1"
+rustix = { version = "1.1.7", features = ["termios", "process"] }
+tempfile = "3.27.0"
+anyhow = "1.0.105"
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+ureq = { version = "3.6.0", features = ["json"] }
+walkdir = "3.1.1"
+
+[dev-dependencies]
+hex = "0.4.3"
+jsonschema = "0.67.0"

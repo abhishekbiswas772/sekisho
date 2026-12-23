@@ -1,0 +1,93 @@
+{"text": "Aadhaar number: 2341 2341 2346", "entities": ["aadhaar"]}
+{"text": "My uid is 567890123458, please verify", "entities": ["aadhaar"]}
+{"text": "मेरा आधार नंबर ८९१२ ३४५६ ७०१४ है।", "entities": ["aadhaar"]}
+{"text": "आधार: ४००१८८२२७७१०", "entities": ["aadhaar"]}
+{"text": "mera aadhaar 7234-9981-2009 hai bhai", "entities": ["aadhaar"]}
+{"text": "Card 4111 1111 1111 1111 exp 12/29", "entities": ["payment_card"]}
+{"text": "charge 5555555555554444 for the renewal", "entities": ["payment_card"]}
+{"text": "amex: 3782 822463 10005", "entities": ["payment_card"]}
+{"text": "mera rupay card 6081 0011 2233 4458 block kar do", "entities": ["payment_card"]}
+{"text": "कार्ड नंबर २२२३ ०००० ४८४१ ०००२ से भुगतान हुआ", "entities": ["payment_card"]}
+{"text": "PAN: ABCPK1234L", "entities": ["pan"]}
+{"text": "mera pan card number bqzps8821f hai", "entities": ["pan"]}
+{"text": "स्थायी खाता संख्या AAACR5055K जमा करें", "entities": ["pan"]}
+{"text": "GSTIN 27AAPFU0939F1ZV on the invoice", "entities": ["gstin"]}
+{"text": "जीएसटी नंबर 29AAGCB7383J1Z4", "entities": ["gstin"]}
+{"text": "Transfer to IFSC HDFC0001234", "entities": ["ifsc"]}
+{"text": "branch code SBIN0005943 hai, transfer kar dena", "entities": ["ifsc"]}
+{"text": "ifsc: KKBK0RTGSMI", "entities": ["ifsc"]}
+{"text": "Voter ID: ABC1234567", "entities": ["voter_id"]}
+{"text": "मतदाता पहचान पत्र XYZ7654321", "entities": ["voter_id"]}
+{"text": "Passport no. K8234567, valid till 2031", "entities": ["passport"]}
+{"text": "मेरा पासपोर्ट M1234567 खो गया", "entities": ["passport"]}
+{"text": "Write to priya.sharma@mailbox.in today", "entities": ["email"]}
+{"text": "contact: rahul+work@corp.example.co.in", "entities": ["email"]}
+{"text": "मेरा ईमेल amit_verma@post.in है", "entities": ["email"]}
+{"text": "mujhe neha.k@example.com pe mail karo", "entities": ["email"]}
+{"text": "Pay ravi.kumar@okaxis.", "entities": ["upi"]}
+{"text": "mera UPI 9812345670@ybl hai", "entities": ["upi"]}
+{"text": "यूपीआई आईडी sita@paytm पर भेजें", "entities": ["upi"]}
+{"text": "vpa merchant.store@mybank", "entities": ["upi"]}
+{"text": "Call me on +91 98123 45670", "entities": ["phone"]}
+{"text": "mobile: 9812345670", "entities": ["phone"]}
+{"text": "mera number 98765 43210 hai", "entities": ["phone"]}
+{"text": "फ़ोन करें: ९८७६५०१२३४", "entities": ["phone"]}
+{"text": "London office +44 20 7946 0958", "entities": ["phone"]}
+{"text": "(415) 555-2671 ext 4", "entities": ["phone"]}
+{"text": "whatsapp karo 09812345670 pe", "entities": ["phone"]}
+{"text": "Ph:-98200 11223", "entities": ["phone"]}
+{"text": "IBAN GB82 WEST 1234 5698 7654 32 please", "entities": ["iban"]}
+{"text": "Überweisung an DE89370400440532013000", "entities": ["iban"]}
+{"text": "AWS key AK\u0049ALENWBC4TDMUB7SGB", "entities": ["secret"]}
+{"text": "export GITHUB_TOKEN=gh\u0070_fDCerfMDd6NhqSSPdNPBdqcM8iuCjLhNvM6V", "entities": ["secret"]}
+{"text": "password: Winter@2026rain", "entities": ["secret"]}
+{"text": "postgres://svc:Qm7vRz2Lp9@db.internal:5432/app", "entities": ["secret"]}
+{"text": "Authorization: Bearer mgPNSnzgMXeNdRpHVLD3wFPFzvr4mW3rfNvKHxYE", "entities": ["secret"]}
+{"text": "api_key = \"uQehJCk2xjHCcUe2MN46wxWyQHP5Fe7f\"", "entities": ["secret"]}
+{"text": "-----BEGIN PRIVATE KEY-----\ntGWUedYWvTNV6EuXAUybFykRhHdp3uiZrBB9HfkEBMti6D9MtXCyVAqjfmjqUqaH\n7PmsuajCLzRNwiW8JRTVZdF939V5MBBBBgGSBdnepEkhxQdgaNjLgzRbe9pRAjSs\n-----END PRIVATE KEY-----", "entities": ["secret"]}
+{"text": "token eyJyQzGhh8HFGGvfjgZxZsG.eyJ7WkKbpKzjWLb2KvT9fW8sKzky3qLL3JxSqR5428n.5r6BZ5qnKHyYbb4tGsnWQyE5YyzfqgqGnxpGRR7aGTy", "entities": ["secret"]}
+{"text": "wifi ka password hai Chai#4521", "entities": ["secret"]}
+{"text": "slack xo\u0078b-116372651676-ZfYkkibjPF5TjR6QGUyjMMib", "entities": ["secret"]}
+{"text": "Name: Asha, PAN ABCPA9876Q, phone 9811122233, email asha@posthub.in", "entities": ["pan", "phone", "email"]}
+{"text": "KYC: aadhaar 234123412346, upi asha@okicici, IFSC ICIC0000104", "entities": ["aadhaar", "upi", "ifsc"]}
+{"text": "Order 4111222233334445 shipped", "entities": []}
+{"text": "order id 567890123458 is packed", "entities": []}
+{"text": "Reference 2341 2341 2347", "entities": []}
+{"text": "txn 4111111111111112 failed", "entities": []}
+{"text": "UTR 412345678901 credited", "entities": []}
+{"text": "commit 9f2c4e1ab03d77e65c1fd0a4b8890e7766a5b321", "entities": []}
+{"text": "version 10.4.2.1187 released", "entities": []}
+{"text": "timestamp 1766448000123", "entities": []}
+{"text": "epoch 1766448000 seconds", "entities": []}
+{"text": "2026-12-23T10:15:30.123456Z start", "entities": []}
+{"text": "id 550e8400-e29b-41d4-a716-446655440000", "entities": []}
+{"text": "npm install react@18.3.1 lodash@latest", "entities": []}
+{"text": "git clone git@github.com:org/repo.git", "entities": []}
+{"text": "password = os.environ['DB_PASSWORD_1']", "entities": []}
+{"text": "api_key = \"YOUR_API_KEY_GOES_HERE_123\"", "entities": []}
+{"text": "secret: ${{ secrets.DEPLOY_KEY_2 }}", "entities": []}
+{"text": "password: str = Field(min_length=12)", "entities": []}
+{"text": "postgres://user:password@localhost/db", "entities": []}
+{"text": "for i in range(1000000000): total += 987654321", "entities": []}
+{"text": "SKU ABCD1234567890 in stock", "entities": []}
+{"text": "order number 9876543210 delayed", "entities": []}
+{"text": "invoice 9812345670 paid", "entities": []}
+{"text": "size 1024x768, 16777216 colours", "entities": []}
+{"text": "Room K1234567 is not a passphrase", "entities": []}
+{"text": "PNR 2456789012 confirmed", "entities": []}
+{"text": "const MAX = 9007199254740991;", "entities": []}
+{"text": "0x1F4A9C3B77D2E8AA", "entities": []}
+{"text": "10.0.0.1:8080 -> 192.168.1.254:443", "entities": []}
+{"text": "+2026-12-23 fixed the build", "entities": []}
+{"text": "ऑर्डर संख्या 9876543210 भेज दी गई", "entities": []}
+{"text": "कुल राशि 1234567890 रुपये", "entities": []}
+{"text": "order 9876543210 kab aayega", "entities": []}
+{"text": "md5 d41d8cd98f00b204e9800998ecf8427e", "entities": []}
+{"text": "logo@2x.png and icon@3x.png", "entities": []}
+{"text": "ISBN 978-3-16-148410-0", "entities": []}
+{"text": "pi = 3.14159265358979323846", "entities": []}
+{"text": "token = get_token(user_id=12345)", "entities": []}
+{"text": "The secret is patience and practice", "entities": []}
+{"text": "ABCDE1234F0 part number", "entities": []}
+{"text": "noreply@service.example.com sent this", "entities": []}
+{"text": "-----BEGIN PRIVATE KEY----- is the header to grep for", "entities": []}

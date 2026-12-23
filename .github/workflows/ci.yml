@@ -1,0 +1,117 @@
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request:
+  workflow_call:
+  schedule:
+    - cron: "17 4 * * 1" # new advisories appear without a commit
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: Format and lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: shellcheck examples/demo.sh examples/pre-push .github/scripts/*.sh
+
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --workspace --exclude sekisho-py --locked
+
+  end-to-end:
+    name: Benchmarks and end to end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: |
+          cargo build --release --locked -p sekisho
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+      - name: Benchmark gates
+        run: sekisho eval --output eval.md && cat eval.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Demo
+        run: examples/demo.sh
+      - name: Pre-push hook
+        run: .github/scripts/test-pre-push.sh
+      - name: Scans open no socket and start no process
+        run: |
+          sudo apt-get install -y -qq strace > /dev/null
+          .github/scripts/test-offline.sh
+
+  python:
+    name: Python SDK (${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.14"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: |
+          uvx maturin build --manifest-path crates/sekisho-py/Cargo.toml --out dist
+          uv venv --python ${{ matrix.python }}
+          uv pip install dist/*.whl pytest
+          .venv/bin/python -m pytest crates/sekisho-py/tests
+
+  action:
+    name: GitHub Action
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: .github/scripts/make-samples.sh samples
+      - name: Clean project passes
+        uses: ./
+        with: {path: samples/clean}
+      - name: Vulnerable project is blocked
+        id: bad
+        uses: ./
+        continue-on-error: true
+        with: {path: samples/bad}
+      - env: {OUTCOME: "${{ steps.bad.outcome }}"}
+        run: test "$OUTCOME" = failure && grep -q SEK-P2X-CMD-001 sekisho.sarif
+
+  dependencies:
+    name: Licenses and advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
+  ci:
+    name: CI passed
+    if: always()
+    needs: [lint, test, end-to-end, python, action, dependencies]
+    runs-on: ubuntu-latest
+    steps:
+      - env: {RESULTS: "${{ join(needs.*.result, ' ') }}"}
+        run: echo "$RESULTS"; for r in $RESULTS; do [ "$r" = success ] || exit 1; done

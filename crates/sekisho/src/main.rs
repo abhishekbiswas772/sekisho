@@ -1,0 +1,507 @@
+//! Command line. Exit codes: 0 clean or review, 1 blocked, 2 usage or config error, 3 incomplete.
+
+mod acs;
+mod evals;
+mod hook;
+mod mcp;
+mod triage;
+
+use anyhow::{Context, Result, bail, ensure};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use sekisho_core::Severity;
+use sekisho_core::finding::{Finding, Verdict, safe, table, to_json, to_sarif, verdict};
+use sekisho_guard::{Guard, Policy, State, load_secret};
+use serde_json::{Value, json};
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Parser)]
+#[command(name = "sekisho", version, about = "Local-first injection defense for agents, skills and LLM code.")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Static scans; nothing is executed or fetched
+    #[command(subcommand)]
+    Scan(Scan),
+    /// Order the findings of a JSON scan report for review. Never changes a verdict
+    Triage {
+        report: PathBuf,
+        /// Ask TypeSafe Jev about ambiguous findings. Sends redacted finding text to api.typesafe.ai; needs TYPESAFE_API_KEY
+        #[arg(long)]
+        send_to_typesafe: bool,
+        /// The report's findings carry `confirmed` labels: test whether Jev beats the local order
+        #[arg(long, requires = "send_to_typesafe")]
+        exit_test: bool,
+        /// Directory for the Jev log and exit-test result
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
+    /// Check installed skills against a lockfile
+    Verify {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        #[arg(long, default_value = "sekisho.lock.json")]
+        lock: PathBuf,
+    },
+    /// Validate a policy, or explain one action
+    #[command(subcommand)]
+    Policy(PolicyCommand),
+    /// Run the local ACS Guardian on loopback
+    Guard {
+        #[command(flatten)]
+        runtime: Runtime,
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+    },
+    /// Claude Code hook; reads one event on stdin
+    Hook {
+        /// Policy file, or a built-in name: starter, coding-agent
+        #[arg(long, default_value = "coding-agent")]
+        policy: String,
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+        /// Print the settings block to add to Claude Code
+        #[arg(long)]
+        print_settings: bool,
+    },
+    /// Run an MCP stdio server behind the guard
+    Proxy {
+        #[command(flatten)]
+        runtime: Runtime,
+        /// Policy sees tools as mcp.<name>.<tool>
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "sekisho.mcp.lock.json")]
+        pins: PathBuf,
+        /// Accept and record tools that are not pinned yet
+        #[arg(long)]
+        pin: bool,
+        /// Pass this environment variable to the server
+        #[arg(long = "env", value_name = "NAME")]
+        env: Vec<String>,
+        #[arg(last = true, required = true)]
+        server: Vec<String>,
+    },
+    /// List waiting approvals, or resolve one
+    Approvals {
+        #[command(subcommand)]
+        command: ApprovalsCommand,
+    },
+    /// Verify or show the audit log
+    Audit {
+        #[command(subcommand)]
+        command: AuditCommand,
+    },
+    /// Run the benchmark suites and check the release gates
+    Eval {
+        #[arg(long, default_value = "benchmarks")]
+        suite: PathBuf,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum Scan {
+    /// Everything below, wherever it is in a project; also checks skills against sekisho.lock.json if there is one
+    All {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[command(flatten)]
+        report: Report,
+    },
+    /// Agent skill packages
+    Skills {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        #[command(flatten)]
+        report: Report,
+        /// Record hashes of accepted skills in this lockfile
+        #[arg(long)]
+        lock: Option<PathBuf>,
+        /// Also lock blocked or incomplete skills, recording why
+        #[arg(long, value_name = "REASON", requires = "lock")]
+        accept: Option<String>,
+    },
+    /// Python code that uses model output
+    P2x {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        #[command(flatten)]
+        report: Report,
+    },
+    /// MCP client config files
+    Mcp {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        #[command(flatten)]
+        report: Report,
+    },
+}
+
+#[derive(Subcommand)]
+enum PolicyCommand {
+    Validate {
+        policy: String,
+    },
+    /// Read {"tool", "args", "tainted", "sensitive"} on stdin and show the decision
+    Explain {
+        policy: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ApprovalsCommand {
+    List {
+        #[command(flatten)]
+        runtime: Runtime,
+    },
+    Resolve {
+        id: String,
+        #[command(flatten)]
+        runtime: Runtime,
+    },
+}
+
+#[derive(Subcommand)]
+enum AuditCommand {
+    Verify {
+        #[command(flatten)]
+        runtime: Runtime,
+    },
+    Show {
+        #[command(flatten)]
+        runtime: Runtime,
+        #[arg(long)]
+        session: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct Runtime {
+    /// Policy file, or a built-in name: starter, coding-agent
+    #[arg(long, default_value = "starter")]
+    policy: String,
+    /// Directory for keys, approvals and the audit log
+    #[arg(long, default_value = "~/.sekisho")]
+    state: String,
+}
+
+impl Runtime {
+    fn open(&self) -> Result<Guard> {
+        open(&self.policy, &self.state)
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    Table,
+    Json,
+    Sarif,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FailOn {
+    Medium,
+    High,
+    Critical,
+}
+
+#[derive(Args)]
+struct Report {
+    #[arg(long, value_enum, default_value = "table")]
+    format: Format,
+    /// Write the report to a file
+    #[arg(long)]
+    output: Option<PathBuf>,
+    /// Lowest severity that exits 1
+    #[arg(long, value_enum, default_value = "high")]
+    fail_on: FailOn,
+    /// Include info findings
+    #[arg(long)]
+    verbose: bool,
+}
+
+impl Report {
+    fn emit(&self, findings: &[Finding], extra: Value) -> Result<i32> {
+        let limit = match self.fail_on {
+            FailOn::Medium => Severity::Medium,
+            FailOn::High => Severity::High,
+            FailOn::Critical => Severity::Critical,
+        };
+        let verdict = verdict(findings, limit);
+        let text = match self.format {
+            Format::Table => {
+                let body = table(findings, self.verbose);
+                format!("{body}{}verdict: {}", if body.is_empty() { "" } else { "\n\n" }, verdict.as_str())
+            }
+            Format::Json => {
+                let mut out = json!({"tool": "sekisho", "version": env!("CARGO_PKG_VERSION"), "verdict": verdict, "findings": to_json(findings)});
+                if let (Some(out), Value::Object(extra)) = (out.as_object_mut(), extra) {
+                    out.extend(extra);
+                }
+                serde_json::to_string_pretty(&out)?
+            }
+            Format::Sarif => serde_json::to_string_pretty(&to_sarif(findings))?,
+        };
+        match &self.output {
+            Some(path) => {
+                std::fs::write(path, text + "\n").with_context(|| format!("cannot write {}", path.display()))?;
+                println!("verdict: {}  ({})", verdict.as_str(), path.display());
+            }
+            None => println!("{text}"),
+        }
+        Ok(match verdict {
+            Verdict::Clean | Verdict::Review => 0,
+            Verdict::Block => 1,
+            Verdict::Incomplete => 3,
+        })
+    }
+}
+
+fn state_dir(state: &str) -> Result<PathBuf> {
+    Ok(match state.strip_prefix("~/") {
+        Some(rest) => std::env::home_dir().context("no home directory; pass --state")?.join(rest),
+        None => PathBuf::from(state),
+    })
+}
+
+fn open(policy: &str, state: &str) -> Result<Guard> {
+    Ok(Guard::open(Policy::load(policy)?, &state_dir(state)?)?)
+}
+
+fn scan_skills(paths: &[PathBuf], report: &Report, lock: Option<&Path>, accept: Option<&str>) -> Result<i32> {
+    let roots: Vec<_> = paths.iter().flat_map(|p| sekisho_skills::discover(p)).collect();
+    if roots.is_empty() {
+        eprintln!("no SKILL.md found");
+        return Ok(3);
+    }
+    let results: Vec<_> = roots.iter().map(|r| sekisho_skills::scan_skill(r)).collect();
+    let findings: Vec<_> = results.iter().flat_map(|r| r.findings.clone()).collect();
+    let summary: Vec<_> = results
+        .iter()
+        .map(
+            |r| json!({"name": r.name, "path": r.path, "package_hash": r.package_hash, "verdict": r.verdict, "capabilities": r.capabilities, "hosts": r.hosts}),
+        )
+        .collect();
+    let code = report.emit(&findings, json!({"skills": summary}))?;
+    if matches!(report.format, Format::Table) && report.output.is_none() {
+        for r in &results {
+            let can = if r.capabilities.is_empty() { "nothing detected".into() } else { r.capabilities.join(", ") };
+            println!("{:<10} {}  can: {can}", r.verdict.as_str(), safe(&r.name, 100));
+        }
+    }
+    if let Some(lock) = lock {
+        let refused = sekisho_skills::write_lock(lock, &results, accept)?;
+        eprintln!("locked {} of {} skills in {}", results.len() - refused.len(), results.len(), lock.display());
+        for name in refused {
+            eprintln!("not locked: {} (use --accept \"reason\" after review)", safe(&name, 100));
+        }
+    }
+    Ok(code)
+}
+
+/// File names that MCP clients read from a project.
+const MCP_CONFIGS: &[&str] = &[".mcp.json", "mcp.json", "claude_desktop_config.json"];
+
+fn scan_all(root: &Path, report: &Report) -> Result<i32> {
+    ensure!(root.is_dir(), "{} is not a directory", root.display());
+    let mut findings = sekisho_p2x::scan_path(root);
+    let python = !findings.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON);
+    findings.retain(|f| f.message != sekisho_p2x::NO_PYTHON);
+
+    let skills = sekisho_skills::discover(root);
+    findings.extend(skills.iter().flat_map(|s| sekisho_skills::scan_skill(s).findings));
+    let lock = root.join("sekisho.lock.json");
+    if lock.exists() {
+        for skill in &skills {
+            if let Some(problem) = sekisho_skills::verify_skill(skill, &lock)? {
+                let finding = Finding::new("SEK-SKL-902", "lockfile", Severity::Critical, skill.display().to_string(), 0, problem);
+                findings.push(finding.fix("Review the skill, then lock it again with `sekisho scan skills --lock`."));
+            }
+        }
+    }
+
+    let is_config = |e: &walkdir::DirEntry| !e.file_type().is_dir() && e.file_name().to_str().is_some_and(|n| MCP_CONFIGS.contains(&n));
+    let walk = walkdir::WalkDir::new(root).sort_by_file_name().into_iter();
+    let configs: Vec<_> = walk.filter_entry(|e| e.file_name() != "node_modules" && e.file_name() != ".git").flatten().filter(is_config).collect();
+    findings.extend(configs.iter().flat_map(|c| mcp::scan_config(c.path())));
+
+    eprintln!("scanned: Python {}, {} skills, {} MCP configs", if python { "yes" } else { "none found" }, skills.len(), configs.len());
+    report.emit(&findings, json!({"scanned": {"python": python, "skills": skills.len(), "mcp_configs": configs.len()}}))
+}
+
+fn explain(policy: &str) -> Result<i32> {
+    let policy = Policy::load(policy)?;
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input)?;
+    let action: Value = serde_json::from_str(&input).context("stdin is not JSON")?;
+    let tool = action["tool"].as_str().context("tool is missing")?;
+    let args = action["args"].as_object().cloned().unwrap_or_default();
+    let state = State { tainted: action["tainted"] == true, sensitive: action["sensitive"] == true, ..Default::default() };
+    let d = policy.evaluate(tool, &args, &state);
+    println!("{}", serde_json::to_string_pretty(&json!({"decision": d.disposition, "reasons": d.reasons, "args": d.value}))?);
+    Ok(i32::from(!d.allowed()))
+}
+
+fn resolve(guard: &Guard, id: &str) -> Result<i32> {
+    let Some(waiting) = guard.pending()?.into_iter().find(|p| p.id == id) else {
+        eprintln!("no such pending approval; it may have expired");
+        return Ok(1);
+    };
+    // An agent with shell access must not be able to approve itself by piping input.
+    ensure!(std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), "approvals need an interactive terminal");
+    println!("session {}\naction  {}", safe(&waiting.session, 100), display(&waiting.display)?);
+    for reason in &waiting.reasons {
+        println!("reason  {}", safe(reason, 500));
+    }
+    print!("Type {id} to approve once, or r to reject: ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    let approve = match answer.trim() {
+        a if a == id => true,
+        "r" => false,
+        _ => {
+            println!("no change");
+            return Ok(1);
+        }
+    };
+    let approver = std::env::var("USER").unwrap_or_else(|_| "operator".into());
+    ensure!(guard.resolve(id, approve, &approver)?, "the approval expired while you were reading it");
+    println!("{}", if approve { "approved once" } else { "rejected" });
+    Ok(0)
+}
+
+/// The exact action, with every non-ASCII and control character escaped so nothing can hide from the approver.
+fn display(action: &Value) -> Result<String> {
+    let text = serde_json::to_string_pretty(action)?;
+    Ok(text.chars().map(|c| if c == '\n' || (' '..='~').contains(&c) { c.to_string() } else { c.escape_unicode().to_string() }).collect())
+}
+
+fn run(command: Command) -> Result<i32> {
+    match command {
+        Command::Scan(Scan::All { path, report }) => scan_all(&path, &report),
+        Command::Scan(Scan::Skills { paths, report, lock, accept }) => scan_skills(&paths, &report, lock.as_deref(), accept.as_deref()),
+        Command::Scan(Scan::P2x { paths, report }) => {
+            let findings: Vec<_> = paths.iter().flat_map(|p| sekisho_p2x::scan_path(p)).collect();
+            report.emit(&findings, json!({}))
+        }
+        Command::Scan(Scan::Mcp { paths, report }) => {
+            let findings: Vec<_> = paths.iter().flat_map(|p| mcp::scan_config(p)).collect();
+            report.emit(&findings, json!({}))
+        }
+        Command::Triage { report, send_to_typesafe, exit_test, state } => {
+            let state = state_dir(&state)?;
+            let key = if send_to_typesafe { Some(std::env::var("TYPESAFE_API_KEY").context("TYPESAFE_API_KEY is not set")?) } else { None };
+            if key.is_some() {
+                std::fs::create_dir_all(&state)?;
+            }
+            let options = triage::Options { endpoint: triage::ENDPOINT, key: key.as_deref(), state: &state };
+            if exit_test {
+                return Ok(i32::from(!triage::evaluate(&report, &options)?));
+            }
+            print!("{}", triage::run(&report, &options)?);
+            Ok(0)
+        }
+        Command::Verify { paths, lock } => {
+            let skills: Vec<_> = paths.iter().flat_map(|p| sekisho_skills::discover(p)).collect();
+            if skills.is_empty() {
+                eprintln!("no SKILL.md found");
+                return Ok(3);
+            }
+            let mut code = 0;
+            for skill in &skills {
+                if let Some(problem) = sekisho_skills::verify_skill(skill, &lock)? {
+                    println!("{}", safe(&problem, 1000));
+                    code = 1;
+                }
+            }
+            if code == 0 {
+                println!("{} skills match the lockfile", skills.len());
+            }
+            Ok(code)
+        }
+        Command::Policy(PolicyCommand::Validate { policy }) => {
+            println!("valid, version {}", Policy::load(&policy)?.version());
+            Ok(0)
+        }
+        Command::Policy(PolicyCommand::Explain { policy }) => explain(&policy),
+        Command::Guard { runtime, port } => {
+            let guard = runtime.open()?;
+            let path = guard.dir().join("acs-secret");
+            let guardian = acs::Guardian::new(guard, load_secret(&path)?);
+            let server = acs::bind(port).with_context(|| format!("cannot listen on port {port}"))?;
+            eprintln!("Guardian on http://{}  key_id local  secret file {}", server.server_addr(), path.display());
+            acs::serve(server, guardian);
+            bail!("the server stopped")
+        }
+        Command::Hook { policy, state, print_settings } => {
+            if print_settings {
+                let exe = std::env::current_exe()?.display().to_string();
+                println!("{}", serde_json::to_string_pretty(&hook::settings(&exe, &policy))?);
+                return Ok(0);
+            }
+            let mut input = Vec::new();
+            std::io::stdin().read_to_end(&mut input)?;
+            let event = serde_json::from_slice(&input).context("stdin is not JSON")?;
+            if let Some(out) = hook::decide(&open(&policy, &state)?, &event)? {
+                println!("{out}");
+            }
+            Ok(0)
+        }
+        Command::Proxy { runtime, name, pins, pin, env, server } => mcp::run_proxy(mcp::Proxy::new(runtime.open()?, &name, &pins, pin)?, &server, &env),
+        Command::Approvals { command: ApprovalsCommand::List { runtime } } => {
+            let waiting = runtime.open()?.pending()?;
+            for p in &waiting {
+                println!("{}  {}\n          {}", p.id, display(&p.display)?, safe(&p.reasons.join("; "), 500));
+            }
+            eprintln!("{} waiting", waiting.len());
+            Ok(0)
+        }
+        Command::Approvals { command: ApprovalsCommand::Resolve { id, runtime } } => resolve(&runtime.open()?, &id),
+        Command::Audit { command: AuditCommand::Verify { runtime } } => {
+            let guard = runtime.open()?;
+            let problems = guard.verify_audit()?;
+            for p in &problems {
+                println!("{}", safe(p, 500));
+            }
+            if problems.is_empty() {
+                println!("audit log verifies: {} entries", guard.audit_entries(None)?.len());
+            }
+            Ok(i32::from(!problems.is_empty()))
+        }
+        Command::Audit { command: AuditCommand::Show { runtime, session } } => {
+            for e in runtime.open()?.audit_entries(session.as_deref())? {
+                println!("{}", safe(&e.to_string(), 1000));
+            }
+            Ok(0)
+        }
+        Command::Eval { suite, json, output } => {
+            let report = evals::run(&suite)?;
+            let text = if json { serde_json::to_string_pretty(&report)? } else { evals::markdown(&report) };
+            if let Some(path) = output {
+                std::fs::write(path, &text)?;
+            }
+            println!("{text}");
+            Ok(i32::from(report["passed"] != true))
+        }
+    }
+}
+
+fn main() {
+    // Exit 2 on any failure, panics included: Claude Code reads 2 as "block this step".
+    let code = std::panic::catch_unwind(|| {
+        run(Cli::parse().command).unwrap_or_else(|e| {
+            eprintln!("sekisho: {}", safe(&format!("{e:#}"), 1000));
+            2
+        })
+    });
+    std::process::exit(code.unwrap_or(2));
+}

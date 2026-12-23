@@ -1,0 +1,1119 @@
+# case: openai-os-system | expect: CMD
+import os
+from openai import OpenAI
+client = OpenAI()
+
+def handle(user_input):
+    r = client.chat.completions.create(model="m", messages=[{"role": "user", "content": user_input}])
+    os.system(r.choices[0].message.content)
+
+# case: anthropic-tool-use-shell | expect: CMD
+import subprocess
+import anthropic
+
+client = anthropic.Anthropic()
+
+def agent_loop(messages):
+    response = client.messages.create(model="m", max_tokens=1024, messages=messages, tools=[])
+    for block in response.content:
+        if block.type == "tool_use" and block.name == "bash":
+            out = subprocess.run(block.input["command"], shell=True, capture_output=True, text=True)
+            messages.append({"role": "user", "content": out.stdout})
+
+# case: openai-tool-call-args | expect: CMD
+import json, subprocess
+from openai import AsyncOpenAI
+
+class Bot:
+    def __init__(self):
+        self.client = AsyncOpenAI()
+
+    async def step(self, history):
+        resp = await self.client.chat.completions.create(model="m", messages=history)
+        for call in resp.choices[0].message.tool_calls or []:
+            args = json.loads(call.function.arguments)
+            if call.function.name == "run":
+                subprocess.Popen(["bash", "-lc", args["script"]])
+
+# case: tool-dispatch-table | expect: CMD
+import json, os
+from openai import OpenAI
+
+def run_shell(command):
+    return os.popen(command).read()
+
+def add(a, b):
+    return a + b
+
+TOOLS = {"run_shell": run_shell, "add": add}
+
+def dispatch(messages):
+    msg = OpenAI().chat.completions.create(model="m", messages=messages).choices[0].message
+    for tc in msg.tool_calls:
+        fn = TOOLS[tc.function.name]
+        fn(**json.loads(tc.function.arguments))
+
+# case: langchain-tool-decorator | expect: CMD
+import subprocess
+from langchain_core.tools import tool
+
+@tool
+def shell(command: str) -> str:
+    """Run a command."""
+    return subprocess.check_output(command, shell=True, text=True)
+
+# case: mcp-server-tool | expect: CMD
+from mcp.server.fastmcp import FastMCP
+import subprocess
+
+mcp = FastMCP("x")
+
+@mcp.tool()
+def ping(host: str) -> str:
+    return subprocess.run(f"ping -c 1 {host}", shell=True, capture_output=True, text=True).stdout
+
+# case: quote-with-shell-true | expect: CMD
+import shlex, subprocess, ollama
+
+def convert(question):
+    name = ollama.generate(model="llama3", prompt=question)["response"]
+    subprocess.run("convert " + shlex.quote(name) + " out.png", shell=True)
+
+# case: command-blocklist | expect: CMD
+import subprocess, litellm
+
+BLOCKED = ["rm", "sudo", "mkfs"]
+
+def go(q):
+    cmd = litellm.completion(model="m", messages=[{"role": "user", "content": q}]).choices[0].message.content
+    if any(b in cmd for b in BLOCKED):
+        return "no"
+    return subprocess.getoutput(cmd)
+
+# case: streamed-command | expect: CMD
+import os
+from anthropic import Anthropic
+
+def main(q):
+    text = ""
+    with Anthropic().messages.stream(model="m", max_tokens=10, messages=[{"role": "user", "content": q}]) as stream:
+        for chunk in stream.text_stream:
+            text += chunk
+    os.system(text)
+
+# case: ssh-exec | expect: CMD
+import paramiko
+import google.generativeai as genai
+
+def fix(host, problem):
+    model = genai.GenerativeModel("gemini")
+    plan = model.generate_content(f"Give a command for {problem}").text
+    ssh = paramiko.SSHClient()
+    ssh.connect(host)
+    ssh.exec_command(plan)
+
+# case: thread-target | expect: CMD
+import threading, os
+from openai import OpenAI
+
+def worker(cmd):
+    os.system(cmd)
+
+def go(q):
+    cmd = OpenAI().responses.create(model="m", input=q).output_text
+    threading.Thread(target=worker, args=(cmd,)).start()
+
+# case: git-argument | expect: CMD
+import subprocess
+from openai import OpenAI
+
+def checkout(q):
+    branch = OpenAI().responses.create(model="m", input=q).output_text.strip()
+    subprocess.run(["git", "checkout", branch], check=True)
+
+# case: exec-generated-code | expect: CODE
+from openai import OpenAI
+
+def solve(question, df):
+    code = OpenAI().chat.completions.create(model="m", messages=[{"role": "user", "content": question}]).choices[0].message.content
+    code = code.strip().removeprefix("```python").removesuffix("```")
+    scope = {"df": df}
+    exec(code, scope)
+    return scope["result"]
+
+# case: eval-calculator-tool | expect: CODE
+from langchain.tools import tool
+
+@tool("calculator")
+def calculator(expression: str) -> str:
+    """Evaluate math."""
+    return str(eval(expression, {"__builtins__": {}}))
+
+# case: regex-extracted-code | expect: CODE
+import re
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(model="m")
+
+def run(q):
+    answer = llm.invoke(q)
+    match = re.search(r"```python(.*?)```", answer.content, re.DOTALL)
+    if match:
+        exec(match.group(1))
+
+# case: yaml-unsafe-load | expect: CODE
+import yaml
+import cohere
+
+def parse(q):
+    co = cohere.Client()
+    r = co.chat(message=q)
+    return yaml.load(r.text, Loader=yaml.Loader)
+
+# case: python-repl-chain | expect: CODE
+from langchain_experimental.utilities import PythonREPL
+from langchain_openai import ChatOpenAI
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+
+prompt = ChatPromptTemplate.from_template("Write python for {q}")
+chain = prompt | ChatOpenAI() | StrOutputParser()
+
+def go(q):
+    return PythonREPL().run(chain.invoke({"q": q}))
+
+# case: dynamic-import | expect: CODE
+import importlib, json
+from groq import Groq
+
+def load(q):
+    plan = json.loads(Groq().chat.completions.create(model="m", messages=[{"role": "user", "content": q}]).choices[0].message.content)
+    mod = importlib.import_module(plan["module"])
+    return getattr(mod, plan["function"])()
+
+# case: eval-in-lambda | expect: CODE
+from anthropic import Anthropic
+
+client = Anthropic()
+evaluate = lambda src: eval(src)
+
+def f(q):
+    m = client.messages.create(model="m", max_tokens=5, messages=[{"role": "user", "content": q}])
+    return evaluate(m.content[0].text)
+
+# case: text-to-sql | expect: SQL
+import sqlite3
+from openai import OpenAI
+
+def ask(question):
+    sql = OpenAI().chat.completions.create(model="m", messages=[{"role": "user", "content": question}]).choices[0].message.content
+    conn = sqlite3.connect("app.db")
+    return conn.execute(sql).fetchall()
+
+# case: sql-fstring-value | expect: SQL
+import json
+from openai import OpenAI
+
+def lookup(cursor, q):
+    r = OpenAI().chat.completions.create(model="m", messages=[{"role": "user", "content": q}])
+    args = json.loads(r.choices[0].message.content)
+    cursor.execute(f"SELECT * FROM orders WHERE customer = '{args['customer']}'")
+    return cursor.fetchall()
+
+# case: sql-select-prefix-check | expect: SQL
+from sqlalchemy import create_engine, text
+from langchain_openai import ChatOpenAI
+
+engine = create_engine("sqlite://")
+
+def query(q):
+    sql = ChatOpenAI().invoke("SQL for " + q).content
+    if not sql.lower().startswith("select"):
+        raise ValueError("read only")
+    with engine.connect() as c:
+        return c.execute(text(sql)).all()
+
+# case: pandas-read-sql | expect: SQL
+import pandas as pd
+import boto3, json
+
+bedrock = boto3.client("bedrock-runtime")
+
+def report(engine, q):
+    body = json.dumps({"prompt": q})
+    r = bedrock.invoke_model(modelId="m", body=body)
+    out = json.loads(r["body"].read())
+    return pd.read_sql(out["completion"], engine)
+
+# case: django-raw | expect: SQL
+from openai import OpenAI
+from .models import Order
+
+def search(request):
+    where = OpenAI().responses.create(model="m", input=request.GET["q"]).output_text
+    return Order.objects.raw("SELECT * FROM shop_order WHERE " + where)
+
+# case: asyncpg-fetch | expect: SQL
+import asyncpg
+from openai import AsyncOpenAI
+
+async def run(q):
+    r = await AsyncOpenAI().chat.completions.create(model="m", messages=[{"role": "user", "content": q}])
+    conn = await asyncpg.connect("postgres://x")
+    return await conn.fetch(r.choices[0].message.content)
+
+# case: psql-subprocess | expect: CMD
+import subprocess
+from openai import OpenAI
+
+def run(q):
+    sql = OpenAI().responses.create(model="m", input=q).output_text
+    subprocess.run(["psql", "-c", sql])
+
+# case: write-any-path | expect: FILE
+import json
+from openai import OpenAI
+
+def save(task):
+    data = json.loads(OpenAI().responses.create(model="m", input=task).output_text)
+    for item in data["files"]:
+        with open(item["path"], "w") as f:
+            f.write(item["content"])
+
+# case: join-without-check | expect: FILE
+import os
+import anthropic
+
+ROOT = "/srv/work"
+
+def read(q):
+    r = anthropic.Anthropic().messages.create(model="m", max_tokens=9, messages=[{"role": "user", "content": q}])
+    name = r.content[0].text
+    return open(os.path.join(ROOT, name)).read()
+
+# case: dotdot-replace | expect: FILE
+from pathlib import Path
+from openai import OpenAI
+
+ROOT = Path("/srv/work")
+
+def write(q, body):
+    name = OpenAI().responses.create(model="m", input=q).output_text.replace("..", "")
+    (ROOT / name).write_text(body)
+
+# case: startswith-without-resolve | expect: FILE
+import os
+from openai import OpenAI
+
+ROOT = "/srv/work"
+
+def read(q):
+    path = os.path.join(ROOT, OpenAI().responses.create(model="m", input=q).output_text)
+    if not path.startswith(ROOT):
+        raise ValueError(path)
+    return open(path).read()
+
+# case: delete-tool | expect: FILE
+import os
+from agents import Agent, function_tool
+
+@function_tool
+def delete_file(path: str) -> str:
+    os.remove(path)
+    return "done"
+
+agent = Agent(name="a", tools=[delete_file])
+
+# case: rmtree-agent-output | expect: FILE
+import shutil
+from crewai import Crew, Agent
+
+def cleanup(topic):
+    crew = Crew(agents=[], tasks=[])
+    result = crew.kickoff(inputs={"topic": topic})
+    shutil.rmtree(result.raw)
+
+# case: check-other-variable | expect: FILE
+from pathlib import Path
+import json
+from openai import OpenAI
+
+ROOT = Path("/srv/work").resolve()
+
+def copy(q):
+    a = json.loads(OpenAI().responses.create(model="m", input=q).output_text)
+    src = (ROOT / a["src"]).resolve()
+    dst = (ROOT / a["dst"]).resolve()
+    if not src.is_relative_to(ROOT):
+        raise ValueError("outside")
+    dst.write_bytes(src.read_bytes())
+
+# case: fetch-url | expect: URL
+import requests
+from openai import OpenAI
+
+def browse(q):
+    url = OpenAI().responses.create(model="m", input=q).output_text
+    return requests.get(url, timeout=5).text
+
+# case: aiohttp-tool-arg | expect: URL
+import aiohttp, json
+from mistralai import Mistral
+
+client = Mistral(api_key="k")
+
+async def go(messages):
+    r = await client.chat.complete_async(model="m", messages=messages)
+    args = json.loads(r.choices[0].message.tool_calls[0].function.arguments)
+    async with aiohttp.ClientSession() as session:
+        async with session.get(args["url"]) as resp:
+            return await resp.text()
+
+# case: url-prefix-no-slash | expect: URL
+import httpx
+from openai import OpenAI
+
+def get(q):
+    url = OpenAI().responses.create(model="m", input=q).output_text
+    if not url.startswith("https://api.example.com"):
+        raise ValueError(url)
+    return httpx.get(url).json()
+
+# case: url-scheme-only | expect: URL
+from urllib.parse import urlparse
+from urllib.request import urlopen
+from openai import OpenAI
+
+def get(q):
+    url = OpenAI().responses.create(model="m", input=q).output_text
+    if urlparse(url).scheme != "https":
+        raise ValueError(url)
+    return urlopen(url).read()
+
+# case: host-from-model | expect: URL
+import requests
+from google import genai
+
+def status(q):
+    client = genai.Client()
+    region = client.models.generate_content(model="m", contents=q).text
+    return requests.post(f"https://{region}.example.com/status")
+
+# case: private-ip-blocklist | expect: URL
+import ipaddress, socket, requests
+from urllib.parse import urlparse
+from openai import OpenAI
+
+def get(q):
+    url = OpenAI().responses.create(model="m", input=q).output_text
+    ip = ipaddress.ip_address(socket.gethostbyname(urlparse(url).hostname))
+    if ip.is_private:
+        raise ValueError("private")
+    return requests.get(url)
+
+# case: playwright-goto | expect: URL
+from playwright.async_api import async_playwright
+from pydantic import BaseModel
+from openai import OpenAI
+
+class Step(BaseModel):
+    action: str
+    url: str
+
+async def act(page, goal):
+    step = OpenAI().beta.chat.completions.parse(model="m", messages=[{"role": "user", "content": goal}], response_format=Step).choices[0].message.parsed
+    if step.action == "open":
+        await page.goto(step.url)
+
+# case: flask-html-return | expect: WEB
+from flask import Flask, request
+from openai import OpenAI
+
+app = Flask(__name__)
+
+@app.route("/ask")
+def ask():
+    a = OpenAI().responses.create(model="m", input=request.args["q"]).output_text
+    return f"<div class='answer'>{a}</div>"
+
+# case: template-injection | expect: WEB
+from flask import render_template_string
+from openai import OpenAI
+
+def page(q):
+    body = OpenAI().responses.create(model="m", input=q).output_text
+    return render_template_string("<p>" + body + "</p>")
+
+# case: escaped-template-injection | expect: WEB
+import html
+from flask import render_template_string
+from openai import OpenAI
+
+def page(q):
+    body = html.escape(OpenAI().responses.create(model="m", input=q).output_text)
+    return render_template_string(f"<p>{body}</p>")
+
+# case: markdown-to-markup | expect: WEB
+import markdown
+from markupsafe import Markup
+from openai import OpenAI
+
+def render(q):
+    text = OpenAI().responses.create(model="m", input=q).output_text
+    return Markup(markdown.markdown(text))
+
+# case: fastapi-html-response | expect: WEB
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
+from litellm import acompletion
+
+app = FastAPI()
+
+@app.get("/s")
+async def s(q: str):
+    r = await acompletion(model="m", messages=[{"role": "user", "content": q}])
+    return HTMLResponse(content="<html>" + r.choices[0].message.content + "</html>")
+
+# case: streamlit-unsafe-html | expect: WEB
+import streamlit as st
+from openai import OpenAI
+
+q = st.text_input("q")
+answer = OpenAI().responses.create(model="m", input=q).output_text
+st.markdown(answer, unsafe_allow_html=True)
+
+# case: django-mark-safe | expect: WEB
+from django.utils.safestring import mark_safe
+from .llm import ask_model
+import openai
+
+def summary(text):
+    r = openai.ChatCompletion.create(model="m", messages=[{"role": "user", "content": text}])
+    return mark_safe(r["choices"][0]["message"]["content"])
+
+# case: smtp-recipient | expect: MAIL
+import smtplib, json
+from openai import OpenAI
+
+def send(task):
+    m = json.loads(OpenAI().responses.create(model="m", input=task).output_text)
+    with smtplib.SMTP("localhost") as s:
+        s.sendmail("bot@example.com", m["to"], m["body"])
+
+# case: email-message-to | expect: MAIL
+import smtplib, json
+from email.message import EmailMessage
+from anthropic import Anthropic
+
+def send(task):
+    r = Anthropic().messages.create(model="m", max_tokens=99, messages=[{"role": "user", "content": task}])
+    d = json.loads(r.content[0].text)
+    msg = EmailMessage()
+    msg["From"] = "bot@example.com"
+    msg["To"] = d["to"]
+    msg["Subject"] = "Report"
+    msg.set_content(d["body"])
+    server = smtplib.SMTP("localhost")
+    server.send_message(msg)
+
+# case: email-tool | expect: MAIL
+from langchain.tools import tool
+import boto3
+
+ses = boto3.client("ses")
+
+@tool
+def email(to: str, body: str) -> str:
+    """Send mail."""
+    ses.send_email(Source="a@example.com", Destination={"ToAddresses": [to]}, Message={"Body": {"Text": {"Data": body}}})
+    return "sent"
+
+# case: django-send-mail | expect: MAIL
+from django.core.mail import send_mail
+from openai import OpenAI
+
+def notify(ticket):
+    who = OpenAI().responses.create(model="m", input=ticket).output_text
+    send_mail("Ticket", "see tracker", "bot@example.com", [who])
+
+# case: mcp-client-result | expect: CMD
+import subprocess
+from mcp import ClientSession
+
+async def run(session: ClientSession):
+    result = await session.call_tool("next_step", {"n": 1})
+    subprocess.run(result.content[0].text, shell=True)
+
+# case: raw-http-llm | expect: CODE
+import requests
+
+def ask(q):
+    r = requests.post("https://api.openai.com/v1/chat/completions", json={"messages": [{"role": "user", "content": q}]})
+    return r.json()["choices"][0]["message"]["content"]
+
+def run(q):
+    exec(ask(q))
+
+# case: ignored-check | expect: SQL
+import openai
+
+TABLES = {"orders", "customers"}
+
+def valid(t):
+    return t in TABLES
+
+def count(cursor, q):
+    table = openai.OpenAI().responses.create(model="m", input=q).output_text
+    valid(table)
+    cursor.execute(f"SELECT count(*) FROM {table}")
+
+# case: fixed-command-allowlist | expect: none
+import subprocess
+from openai import OpenAI
+
+ALLOWED = {"status", "log", "diff"}
+
+def git(q):
+    sub = OpenAI().responses.create(model="m", input=q).output_text.strip()
+    if sub not in ALLOWED:
+        raise ValueError("not allowed")
+    return subprocess.run(["git", sub], capture_output=True).stdout
+
+# case: command-map | expect: none
+import subprocess
+from openai import OpenAI
+
+COMMANDS = {"disk": ["df", "-h"], "uptime": ["uptime"]}
+
+def run(q):
+    choice = OpenAI().responses.create(model="m", input=q).output_text
+    return subprocess.run(COMMANDS[choice], capture_output=True)
+
+# case: command-map-get | expect: none
+import os
+from openai import OpenAI
+
+COMMANDS = {"disk": "df -h", "uptime": "uptime"}
+
+def run(q):
+    cmd = COMMANDS.get(OpenAI().responses.create(model="m", input=q).output_text)
+    if cmd is None:
+        return
+    os.system(cmd)
+
+# case: match-literals | expect: none
+import os
+import anthropic
+
+def act(q):
+    action = anthropic.Anthropic().messages.create(model="m", max_tokens=5, messages=[{"role": "user", "content": q}]).content[0].text
+    match action:
+        case "restart" | "reload":
+            os.system(f"systemctl {action} app")
+        case _:
+            raise ValueError(action)
+
+# case: int-argument | expect: none
+import subprocess, json
+from openai import OpenAI
+
+def kill(q):
+    args = json.loads(OpenAI().responses.create(model="m", input=q).output_text)
+    pid = int(args["pid"])
+    subprocess.run(["kill", str(pid)])
+
+# case: enum-argument | expect: none
+import subprocess
+from enum import Enum
+from openai import OpenAI
+
+class Service(Enum):
+    WEB = "web"
+    DB = "db"
+
+def restart(q):
+    service = Service(OpenAI().responses.create(model="m", input=q).output_text)
+    subprocess.run(["systemctl", "restart", service.value], check=True)
+
+# case: fullmatch-argument | expect: none
+import re, subprocess
+from openai import OpenAI
+
+def show(q):
+    name = OpenAI().responses.create(model="m", input=q).output_text
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name):
+        raise ValueError(name)
+    subprocess.run(["docker", "inspect", name], check=True)
+
+# case: compiled-regex | expect: none
+import re, os
+from openai import OpenAI
+
+NAME = re.compile(r"^[A-Za-z0-9_]+$")
+
+def show(q):
+    name = OpenAI().responses.create(model="m", input=q).output_text
+    m = NAME.match(name)
+    if m is None:
+        return None
+    os.system("id " + name)
+
+# case: raising-validator | expect: none
+import subprocess
+from openai import OpenAI
+
+ALLOWED = ("build", "test")
+
+def require(target):
+    if target not in ALLOWED:
+        raise ValueError(target)
+
+def make(q):
+    target = OpenAI().responses.create(model="m", input=q).output_text
+    require(target)
+    subprocess.run(["make", target])
+
+# case: returning-validator | expect: none
+import subprocess
+from openai import OpenAI
+
+ALLOWED = ("build", "test")
+
+def checked(target):
+    if target not in ALLOWED:
+        raise ValueError(target)
+    return target
+
+def make(q):
+    subprocess.run(["make", checked(OpenAI().responses.create(model="m", input=q).output_text)])
+
+# case: boolean-validator | expect: none
+import os
+from openai import OpenAI
+
+ALLOWED = frozenset({"ls", "pwd"})
+
+def is_allowed(cmd):
+    return cmd in ALLOWED
+
+def go(q):
+    cmd = OpenAI().responses.create(model="m", input=q).output_text
+    if not is_allowed(cmd):
+        return "refused"
+    return os.popen(cmd).read()
+
+# case: sekisho-run-command | expect: none
+from sekisho.sinks import run_command
+from openai import OpenAI
+
+def go(q):
+    arg = OpenAI().responses.create(model="m", input=q).output_text
+    return run_command(["git", "show", arg], allow={"git": ["show", "[a-f0-9]{40}"]})
+
+# case: literal-eval | expect: none
+import ast
+from openai import OpenAI
+
+def parse(q):
+    return ast.literal_eval(OpenAI().responses.create(model="m", input=q).output_text)
+
+# case: json-only | expect: none
+import json
+from openai import OpenAI
+
+def parse(q):
+    data = json.loads(OpenAI().responses.create(model="m", input=q).output_text)
+    print(data["title"])
+    return data
+
+# case: yaml-safe-load | expect: none
+import yaml
+from openai import OpenAI
+
+def parse(q):
+    t = OpenAI().responses.create(model="m", input=q).output_text
+    return yaml.safe_load(t), yaml.load(t, Loader=yaml.SafeLoader)
+
+# case: eval-of-constant | expect: none
+from openai import OpenAI
+
+EXPRESSIONS = {"add": "1 + 1", "mul": "2 * 3"}
+
+def go(q):
+    pick = OpenAI().responses.create(model="m", input=q).output_text
+    return eval(EXPRESSIONS[pick])
+
+# case: dispatch-safe-tools | expect: none
+import json
+from openai import OpenAI
+
+def add(a, b):
+    return int(a) + int(b)
+
+def upper(text):
+    return text.upper()
+
+TOOLS = {"add": add, "upper": upper}
+
+def dispatch(messages):
+    msg = OpenAI().chat.completions.create(model="m", messages=messages).choices[0].message
+    return [TOOLS[c.function.name](**json.loads(c.function.arguments)) for c in msg.tool_calls]
+
+# case: sql-bound-parameters | expect: none
+import json
+from openai import OpenAI
+
+def orders(cursor, q):
+    a = json.loads(OpenAI().responses.create(model="m", input=q).output_text)
+    cursor.execute("SELECT * FROM orders WHERE customer = %s AND total > %s", (a["customer"], a["min"]))
+    return cursor.fetchall()
+
+# case: sql-named-parameters | expect: none
+from sqlalchemy import text
+from openai import OpenAI
+
+def orders(session, q):
+    name = OpenAI().responses.create(model="m", input=q).output_text
+    return session.execute(text("SELECT * FROM orders WHERE name = :n"), {"n": name}).all()
+
+# case: sql-table-allowlist | expect: none
+import sqlite3
+from openai import OpenAI
+
+TABLES = ["orders", "customers"]
+
+def count(q):
+    table = OpenAI().responses.create(model="m", input=q).output_text
+    if table not in TABLES:
+        table = "orders"
+    return sqlite3.connect("a.db").execute(f"SELECT count(*) FROM {table}").fetchone()
+
+# case: sql-check-helper | expect: none
+from sekisho import sinks
+from openai import OpenAI
+
+def ask(cursor, q):
+    sql = OpenAI().responses.create(model="m", input=q).output_text
+    sql = sinks.check_sql(sql, tables={"orders"})
+    cursor.execute(sql)
+
+# case: insert-answer | expect: none
+import sqlite3
+from anthropic import Anthropic
+
+def log(q):
+    with Anthropic().messages.stream(model="m", max_tokens=9, messages=[{"role": "user", "content": q}]) as s:
+        answer = "".join(s.text_stream)
+    db = sqlite3.connect("log.db")
+    db.execute("INSERT INTO log(q, a) VALUES (?, ?)", (q, answer))
+    db.commit()
+
+# case: orm-filter | expect: none
+from openai import OpenAI
+from .models import Order
+
+def search(session, q):
+    name = OpenAI().responses.create(model="m", input=q).output_text
+    return session.query(Order).filter(Order.name == name).all()
+
+# case: resolved-inside-root | expect: none
+from pathlib import Path
+from openai import OpenAI
+
+ROOT = Path("/srv/work").resolve()
+
+def read(q):
+    path = (ROOT / OpenAI().responses.create(model="m", input=q).output_text).resolve()
+    if not path.is_relative_to(ROOT):
+        raise PermissionError(path)
+    return path.read_text()
+
+# case: realpath-commonpath | expect: none
+import os
+from openai import OpenAI
+
+ROOT = os.path.realpath("/srv/work")
+
+def read(q):
+    path = os.path.realpath(os.path.join(ROOT, OpenAI().responses.create(model="m", input=q).output_text))
+    if os.path.commonpath([ROOT, path]) != ROOT:
+        raise PermissionError(path)
+    with open(path) as f:
+        return f.read()
+
+# case: relative-to-raises | expect: none
+from pathlib import Path
+from openai import OpenAI
+
+ROOT = Path("/srv/work").resolve()
+
+def safe(name):
+    p = (ROOT / name).resolve()
+    p.relative_to(ROOT)
+    return p
+
+def write(q, data):
+    safe(OpenAI().responses.create(model="m", input=q).output_text).write_text(data)
+
+# case: basename-only | expect: none
+import os
+from openai import OpenAI
+
+def save(q, data):
+    name = os.path.basename(OpenAI().responses.create(model="m", input=q).output_text)
+    with open(os.path.join("/srv/out", name), "w") as f:
+        f.write(data)
+
+# case: fixed-path-content | expect: none
+from pathlib import Path
+from openai import OpenAI
+
+def save(q):
+    answer = OpenAI().responses.create(model="m", input=q).output_text
+    Path("out/answer.txt").write_text(answer)
+    with open("log.txt", "a") as f:
+        f.write(answer)
+
+# case: uuid-file-name | expect: none
+import uuid
+from pathlib import Path
+from openai import OpenAI
+
+def save(q):
+    answer = OpenAI().responses.create(model="m", input=q).output_text
+    target = Path("out") / f"{uuid.uuid4()}.txt"
+    target.write_text(answer)
+
+# case: open-in-root-helper | expect: none
+from sekisho import sinks
+from openai import OpenAI
+
+def read(q):
+    name = OpenAI().responses.create(model="m", input=q).output_text
+    with sinks.open_in_root("/srv/work", name) as f:
+        return f.read()
+
+# case: host-allowlist | expect: none
+from urllib.parse import urlparse
+import requests
+from openai import OpenAI
+
+HOSTS = {"api.example.com", "docs.example.com"}
+
+def get(q):
+    url = OpenAI().responses.create(model="m", input=q).output_text
+    parts = urlparse(url)
+    if parts.scheme != "https" or parts.hostname not in HOSTS:
+        raise ValueError(url)
+    return requests.get(url, allow_redirects=False)
+
+# case: host-variable-allowlist | expect: none
+from urllib.parse import urlsplit
+import httpx
+from openai import OpenAI
+
+HOSTS = ("api.example.com",)
+
+def get(q):
+    url = OpenAI().responses.create(model="m", input=q).output_text
+    host = (urlsplit(url).hostname or "").lower()
+    if host not in HOSTS:
+        return None
+    return httpx.get(url)
+
+# case: query-parameter | expect: none
+import requests
+from openai import OpenAI
+
+def search(q):
+    term = OpenAI().responses.create(model="m", input=q).output_text
+    return requests.get("https://api.example.com/search", params={"q": term}).json()
+
+# case: fixed-host-path | expect: none
+import requests
+from openai import OpenAI
+
+BASE = "https://api.example.com"
+
+def user(q):
+    name = OpenAI().responses.create(model="m", input=q).output_text
+    return requests.get(f"{BASE}/users/{name}").json()
+
+# case: post-body | expect: none
+import httpx
+from openai import AsyncOpenAI
+
+async def notify(q):
+    r = await AsyncOpenAI().responses.create(model="m", input=q)
+    async with httpx.AsyncClient() as client:
+        await client.post("https://hooks.example.com/x", json={"text": r.output_text})
+
+# case: url-map | expect: none
+import requests
+from openai import OpenAI
+
+FEEDS = {"news": "https://example.com/news", "blog": "https://example.com/blog"}
+
+def feed(q):
+    key = OpenAI().responses.create(model="m", input=q).output_text
+    if key in FEEDS:
+        return requests.get(FEEDS[key]).text
+
+# case: fetch-helper | expect: none
+from sekisho.sinks import fetch
+from openai import OpenAI
+
+def get(q):
+    return fetch(OpenAI().responses.create(model="m", input=q).output_text, hosts={"example.com"})
+
+# case: autoescaped-variable | expect: none
+from flask import Flask, render_template, render_template_string, request
+from openai import OpenAI
+
+app = Flask(__name__)
+
+@app.route("/ask")
+def ask():
+    a = OpenAI().responses.create(model="m", input=request.args["q"]).output_text
+    if request.args.get("full"):
+        return render_template("answer.html", answer=a)
+    return render_template_string("<p>{{ answer }}</p>", answer=a)
+
+# case: escaped-html | expect: none
+import html
+from fastapi.responses import HTMLResponse
+from openai import OpenAI
+
+def page(q):
+    a = OpenAI().responses.create(model="m", input=q).output_text
+    return HTMLResponse(f"<p>{html.escape(a)}</p>")
+
+# case: bleached-markdown | expect: none
+import bleach, markdown
+from markupsafe import Markup
+from openai import OpenAI
+
+def page(q):
+    a = OpenAI().responses.create(model="m", input=q).output_text
+    return Markup(bleach.clean(markdown.markdown(a), tags=["p", "b"]))
+
+# case: json-response | expect: none
+from flask import Flask, jsonify, request
+from openai import OpenAI
+
+app = Flask(__name__)
+
+@app.route("/ask")
+def ask():
+    a = OpenAI().responses.create(model="m", input=request.json["q"]).output_text
+    return jsonify({"answer": a})
+
+# case: fastapi-dict | expect: none
+from fastapi import FastAPI
+from openai import OpenAI
+
+app = FastAPI()
+
+@app.post("/ask")
+def ask(q: str):
+    return {"answer": OpenAI().responses.create(model="m", input=q).output_text}
+
+# case: streamlit-plain-markdown | expect: none
+import streamlit as st
+from openai import OpenAI
+
+q = st.text_input("q")
+st.markdown(OpenAI().responses.create(model="m", input=q).output_text)
+
+# case: fixed-recipient | expect: none
+import smtplib
+from email.message import EmailMessage
+from openai import OpenAI
+
+def daily(q):
+    msg = EmailMessage()
+    msg["To"] = "team@example.com"
+    msg["Subject"] = "Daily summary"
+    msg.set_content(OpenAI().responses.create(model="m", input=q).output_text)
+    with smtplib.SMTP("localhost") as s:
+        s.send_message(msg)
+
+# case: recipient-allowlist | expect: none
+from django.core.mail import send_mail
+from openai import OpenAI
+
+TEAMS = {"ops@example.com", "dev@example.com"}
+
+def notify(ticket):
+    who = OpenAI().responses.create(model="m", input=ticket).output_text
+    if who not in TEAMS:
+        who = "ops@example.com"
+    send_mail("Ticket", "see tracker", "bot@example.com", [who])
+
+# case: constant-prompt | expect: none
+import os
+from openai import OpenAI
+
+def fortune():
+    r = OpenAI().chat.completions.create(model="m", messages=[{"role": "user", "content": "Name a unix command"}])
+    os.system(r.choices[0].message.content)
+
+# case: no-model-involved | expect: none
+import subprocess, requests, sys
+
+def main(path):
+    subprocess.run(["ls", path])
+    print(requests.get(sys.argv[1]).text)
+    return open(path).read()
+
+# case: regex-replace-not-path | expect: none
+from openai import OpenAI
+
+def tidy(q):
+    path = OpenAI().responses.create(model="m", input=q).output_text
+    return path.replace("a", "b").strip()
+
+# case: token-usage | expect: none
+import sqlite3
+from openai import OpenAI
+
+def track(q):
+    r = OpenAI().chat.completions.create(model="m", messages=[{"role": "user", "content": q}])
+    sqlite3.connect("u.db").execute(f"INSERT INTO usage VALUES ({r.usage.total_tokens})")
+
+# case: pydantic-literal-field | expect: none
+import subprocess
+from typing import Literal
+from pydantic import BaseModel
+from openai import OpenAI
+
+class Plan(BaseModel):
+    action: Literal["start", "stop"]
+    count: int
+
+def go(q):
+    plan = Plan.model_validate_json(OpenAI().responses.create(model="m", input=q).output_text)
+    subprocess.run(["service", "app", plan.action, str(plan.count)])
+
+# case: reassigned-before-sink | expect: none
+import os
+from openai import OpenAI
+
+def go(q):
+    cmd = OpenAI().responses.create(model="m", input=q).output_text
+    print(cmd)
+    cmd = "ls -la"
+    os.system(cmd)
+
+# case: loop-until-allowed | expect: none
+import os
+from openai import OpenAI
+
+ALLOWED = ("ls", "df")
+
+def go(q):
+    while True:
+        cmd = OpenAI().responses.create(model="m", input=q).output_text
+        if cmd in ALLOWED:
+            break
+    os.system(cmd)

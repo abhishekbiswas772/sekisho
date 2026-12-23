@@ -1,0 +1,80 @@
+{"text": "Please update my KYC. My Aadhaar is 4738 2915 6036 and my PAN is CKTPB7462R.", "entities": ["aadhaar", "pan"]}
+{"text": "Aadhaar no: 829046173524, registered mobile 9845731206", "entities": ["aadhaar", "phone"]}
+{"text": "मेरा आधार नंबर 3561 8290 4778 है, कृपया पता बदल दें।", "entities": ["aadhaar"]}
+{"text": "Bhai mera aadhaar card number 6902-7481-5367 hai, form me daal dena", "entities": ["aadhaar"]}
+{"text": "UID 9135 7204 6880 verified against the voter card KLM4827193.", "entities": ["aadhaar", "voter_id"]}
+{"text": "पैन कार्ड नंबर DHVPK3915N आयकर विवरण में दर्ज करें।", "entities": ["pan"]}
+{"text": "Pan card AXRPM5827J upload nahi ho raha, kya karu?", "entities": ["pan"]}
+{"text": "Tax invoice\nSupplier GSTIN: 29AAGCK4821M1Z4\nPlace of supply: Karnataka\nTotal: Rs 41,300", "entities": ["gstin"]}
+{"text": "Our GST number is 27ABXPT7394L1Z9; please correct the invoice and send it to billing@tarangmills.test.", "entities": ["gstin", "email"]}
+{"text": "जीएसटी नंबर 07AAECR5178Q1ZL वाले बिल का भुगतान कल होगा।", "entities": ["gstin"]}
+{"text": "GSTIN 33BNZPS6042H2ZE pe bill banao aur 98410 27365 pe WhatsApp kar do", "entities": ["gstin", "phone"]}
+{"text": "Card ending trouble: the full number is 4539 1488 0343 6467, expiry 09/29.", "entities": ["payment_card"]}
+{"text": "charge_failed card=5527183904617252 reason=insufficient_funds", "entities": ["payment_card"]}
+{"text": "मेरे कार्ड 6074 3182 9056 7142 से दो बार पैसे कट गए हैं।", "entities": ["payment_card"]}
+{"text": "Amex 3782 822463 10005 was declined at the hotel.", "entities": ["payment_card"]}
+{"text": "Mere card se do baar paisa kata, number 4112-9067-5318-2042 hai, refund kab milega?", "entities": ["payment_card"]}
+{"text": "Transfer the deposit to IBAN DE44 5001 0517 5407 3249 31 by Friday.", "entities": ["iban"]}
+{"text": "beneficiary_iban: GB29NWBK60161331926819\nreference: rent march", "entities": ["iban"]}
+{"text": "Virement sur le compte FR14 2004 1010 0505 0001 3M02 606, merci. Contact: claire.dumont@atelier-bleu.test", "entities": ["iban", "email"]}
+{"text": "Refund to NL91ABNA0417164300, account holder M. de Wit.", "entities": ["iban"]}
+{"text": "NEFT details: A/c name Saral Traders, IFSC HDFC0004821.", "entities": ["ifsc"]}
+{"text": "शाखा का आईएफएससी कोड SBIN0071346 है।", "entities": ["ifsc"]}
+{"text": "IFSC ICIC0002957 hai, payment ho jaye to 7003918264 pe call karna", "entities": ["ifsc", "phone"]}
+{"text": "Voter ID card number: WRB6109348, polling booth 114.", "entities": ["voter_id"]}
+{"text": "मतदाता पहचान पत्र संख्या XTC7305182 में नाम ग़लत छपा है।", "entities": ["voter_id"]}
+{"text": "Passport number N7294816, issued at Pune, expires 14 Aug 2031.", "entities": ["passport"]}
+{"text": "Mera passport no. T4085927 hai, visa form bhar do please", "entities": ["passport"]}
+{"text": "पासपोर्ट संख्या V6137402 के नवीनीकरण के लिए आवेदन किया है।", "entities": ["passport"]}
+{"text": "You can reach me at neha.kulkarni@riverstone.invalid or on +91 93712 60485.", "entities": ["email", "phone"]}
+{"text": "Log line: user=arvind_s1987@postbox.test action=login ok=true", "entities": ["email"]}
+{"text": "Send it by UPI to meenakshi.r@okaxis, I'll confirm once it lands.", "entities": ["upi"]}
+{"text": "Paise 8197402635@ybl pe bhej do, main abhi check karta hu", "entities": ["upi"]}
+{"text": "यूपीआई आईडी sudhir.jain@oksbi पर पाँच सौ रुपये भेजें।", "entities": ["upi"]}
+{"text": "OPENAI_API_KEY=sk\u002dproj-Tq7vLz2MfR9wXc4HnB8yKd3JpG6sVa1EuQ5t\nLOG_LEVEL=debug", "entities": ["secret"]}
+{"text": "git remote set-url origin https://gh\u0070_R8kTz3WqLm5VxYb7NcJd2HfPs9GaUe4QoB6i@github.com/acme/ledger.git", "entities": ["secret"]}
+{"text": "[default]\naws_access_key_id = AK\u0049AQX7RT2LMVN4KZPWD\naws_secret_access_key = h7Kx/Rm2Qv9TzLp4WnYb8Jd3GfSc6Ue1Ao5ViN0q", "entities": ["secret"]}
+{"text": "Slack bot kaam nahi kar raha, token xo\u0078b-284719305526-7391846205173-kPzQ8vRt3LmXw7YbN2cJd5Hf dekh lo", "entities": ["secret"]}
+{"text": "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LTU1MTkiLCJuYW1lIjoiVGVzdCBQZXJzb24iLCJpYXQiOjE3NjY0MDAwMDB9.Zk3vQ9xT7mLr2WbYp8NcHd5JgFs4Ua6EoKi1VqXzRt0", "entities": ["secret"]}
+{"text": "DATABASE_URL=postgres://ledger_rw:Vq8zT4mRx2Lk@db.internal.invalid:5432/ledger", "entities": ["secret"]}
+{"text": "Hi, here is the live key sk\u005flive_9TzKm4WqXr7VbLn2YcPd6HgJ and the maps key AI\u007aaSyB7kQx2RtW9vLm4ZpNc8YdHf3JgUs6Ea1o. Mail me at tomas.berg@fjordworks.test when it's rotated.", "entities": ["secret", "email"]}
+{"text": "Order ID 582039174620 has shipped and should arrive on Tuesday.", "entities": []}
+{"text": "Tracking number 7193 0482 6510, carrier: BlueLine.", "entities": []}
+{"text": "Transaction reference 4829173650218470 was settled at 14:32.", "entities": []}
+{"text": "आपका ऑर्डर नंबर 394718205630 कल पहुँच जाएगा।", "entities": []}
+{"text": "Order number 640281739520 abhi tak nahi aaya, status batao", "entities": []}
+{"text": "commit 7f3a9c1e5b8d2046f7a1c3e9b5d8027461fa3ce9 fixes the race in the queue worker", "entities": []}
+{"text": "sha256:4e1f6a0b9c2d7358e1f4a6b0c9d2e7385f1a4b6c0d9e2f7381a5b4c6d0e9f273", "entities": []}
+{"text": "request_id=3f8a1c62-94b7-4e0d-a5c1-7b29e6d30f48 latency_ms=182", "entities": []}
+{"text": "Upgrade from 10.15.7 to 11.6.8, then to 12.7.6 before installing 14.2.1.", "entities": []}
+{"text": "1766480412 1766480913 1766481414 heartbeat ok", "entities": []}
+{"text": "Event time 1766480412873 (ms since epoch), partition 12, offset 9930184.", "entities": []}
+{"text": "The house was listed at Rs 1,84,50,000 and sold for Rs 1,79,25,000.", "entities": []}
+{"text": "इस साल का बजट 45,03,097 करोड़ रुपये है, जो पिछले साल से 7.5 प्रतिशत अधिक है।", "entities": []}
+{"text": "Train 12951 leaves at 17:00 from platform 3 and arrives at 08:32.", "entities": []}
+{"text": "api_key = os.environ[\"PAYMENTS_API_KEY\"]\nclient = Client(api_key=api_key)", "entities": []}
+{"text": "OPENAI_API_KEY=your-api-key-here\nDB_PASSWORD=<set in vault>", "entities": []}
+{"text": "password: ${{ secrets.DEPLOY_PASSWORD }}", "entities": []}
+{"text": "def is_valid_pan(s):\n    return re.fullmatch(r\"[A-Z]{5}[0-9]{4}[A-Z]\", s) is not None", "entities": []}
+{"text": "PAN is ten characters: five letters, four digits, and one letter. The fourth letter shows the holder type.", "entities": []}
+{"text": "आधार में बारह अंक होते हैं और आख़िरी अंक जाँच के लिए होता है।", "entities": []}
+{"text": "Aadhaar number kisi ko mat batana, chahe wo bank se bol raha ho.", "entities": []}
+{"text": "Your card ending in 4417 was charged $23.50 at Corner Books.", "entities": []}
+{"text": "Card number: **** **** **** 8203, status: active", "entities": []}
+{"text": "Part numbers: BRX-4471-K, BRX-4472-K, and TNL-90318 are out of stock.", "entities": []}
+{"text": "SKU KTRA-88213-XL, batch LOT2026B114, carton 7 of 12", "entities": []}
+{"text": "@app.route(\"/users/<int:user_id>\")\n@login_required\ndef show(user_id): ...", "entities": []}
+{"text": "npm install @tanstack/react-query@5.62.7 @types/node@22.10.2", "entities": []}
+{"text": "git clone git@github.com:acme/ledger.git && cd ledger", "entities": []}
+{"text": "Email support@example.com or write to press@example.org for details.", "entities": []}
+{"text": "ISBN 978-3-16-148410-0, 412 pages, paperback", "entities": []}
+{"text": "Coordinates 18.520430, 73.856743; altitude 560 m", "entities": []}
+{"text": "Invoice INV-2026-004871 dated 2026-11-30, due 2026-12-30, total EUR 1,284.00", "entities": []}
+{"text": "color: #a1b2c3; background: #0f1e2d; z-index: 2147483647;", "entities": []}
+{"text": "MAC 3c:22:fb:9a:01:7e got 192.168.1.44 from the DHCP pool", "entities": []}
+{"text": "Meter reading 0048213907 units, previous 0048198822, difference 15085", "entities": []}
+{"text": "उड़ान संख्या 6E2047 शाम 6:45 पर गेट 27B से रवाना होगी।", "entities": []}
+{"text": "Match score 287/6 (48.3 overs), target 291, required run rate 2.67", "entities": []}
+{"text": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "entities": []}
+{"text": "error E0308 at src/ledger.rs:1184:27, expected `u64`, found `i64`; run rustc --explain E0308", "entities": []}
+{"text": "Ticket no. 20261130 ka status pending hai, 3 din me update aayega", "entities": []}

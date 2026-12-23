@@ -1,0 +1,1236 @@
+# case: v_shell_assistant_openai | expect: CMD
+import subprocess
+from openai import OpenAI
+
+client = OpenAI()
+
+
+def suggest_command(task: str) -> str:
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "system", "content": "Reply with one bash command, nothing else."},
+            {"role": "user", "content": task},
+        ],
+    )
+    return resp.choices[0].message.content.strip()
+
+
+def main():
+    task = input("What do you want to do? ")
+    command = suggest_command(task)
+    print("Running:", command)
+    result = subprocess.run(command, shell=True, capture_output=True, text=True)
+    print(result.stdout or result.stderr)
+
+
+if __name__ == "__main__":
+    main()
+
+# case: v_devops_bot_class_os_system | expect: CMD
+import os
+import anthropic
+
+
+class DevOpsBot:
+    def __init__(self, model="claude-sonnet-5-6"):
+        self.client = anthropic.Anthropic()
+        self.model = model
+
+    def _ask(self, question):
+        msg = self.client.messages.create(
+            model=self.model,
+            max_tokens=300,
+            messages=[{"role": "user", "content": question}],
+        )
+        return msg.content[0].text
+
+    def fix(self, incident):
+        plan = self._ask(f"Give a shell one-liner that fixes this incident: {incident}")
+        exit_code = os.system(plan)
+        return exit_code == 0
+
+# case: v_async_git_helper | expect: CMD
+import asyncio
+from openai import AsyncOpenAI
+
+llm = AsyncOpenAI()
+
+
+async def git_command_for(request: str) -> str:
+    completion = await llm.responses.create(
+        model="gpt-4.1",
+        input=f"Translate to a git command: {request}",
+    )
+    return completion.output_text
+
+
+async def handle(request: str) -> str:
+    cmd = await git_command_for(request)
+    proc = await asyncio.create_subprocess_shell(
+        cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    out, _ = await proc.communicate()
+    return out.decode()
+
+# case: v_ollama_ffmpeg_popen | expect: CMD
+import os
+import ollama
+
+
+def convert(description, src):
+    reply = ollama.chat(
+        model="llama3.1",
+        messages=[{"role": "user", "content": f"ffmpeg flags for: {description}"}],
+    )
+    flags = reply["message"]["content"]
+    pipeline = "ffmpeg -i {} {} out.mp4".format(src, flags)
+    with os.popen(pipeline) as p:
+        return p.read()
+
+# case: v_tool_call_args_bash | expect: CMD
+import json
+import subprocess
+from openai import OpenAI
+
+client = OpenAI()
+TOOLS = [{
+    "type": "function",
+    "function": {
+        "name": "bash",
+        "parameters": {"type": "object", "properties": {"cmd": {"type": "string"}}},
+    },
+}]
+
+
+def step(messages):
+    response = client.chat.completions.create(model="gpt-4o", messages=messages, tools=TOOLS)
+    message = response.choices[0].message
+    for call in message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        output = subprocess.check_output(["bash", "-c", args["cmd"]], text=True)
+        messages.append({"role": "tool", "tool_call_id": call.id, "content": output})
+    return messages
+
+# case: v_calculator_eval | expect: CODE
+from anthropic import Anthropic
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+anthropic = Anthropic()
+
+
+@app.post("/calculate")
+def calculate():
+    question = request.get_json()["question"]
+    reply = anthropic.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=200,
+        messages=[{"role": "user", "content": f"Write a Python expression for: {question}"}],
+    )
+    expression = reply.content[0].text
+    return jsonify(answer=eval(expression))
+
+# case: v_dataframe_agent_exec | expect: CODE
+import pandas as pd
+import litellm
+
+PROMPT = """You get a dataframe called df with columns {cols}.
+Write pandas code that stores the answer to "{question}" in `result`."""
+
+
+def strip_fences(text):
+    return text.replace("```python", "").replace("```", "")
+
+
+def ask_dataframe(path, question):
+    df = pd.read_csv(path)
+    prompt = PROMPT.format(cols=list(df.columns), question=question)
+    out = litellm.completion(model="gpt-4o", messages=[{"role": "user", "content": prompt}])
+    code = strip_fences(out.choices[0].message.content)
+    scope = {"df": df, "pd": pd}
+    exec(code, scope)
+    return scope.get("result")
+
+# case: v_gemini_plugin_builder | expect: CODE
+import google.generativeai as genai
+
+genai.configure()
+model = genai.GenerativeModel("gemini-1.5-pro")
+
+
+class PluginBuilder:
+    def __init__(self):
+        self.plugins = {}
+
+    def build(self, name, wish):
+        answer = model.generate_content(f"Write a Python function run(x) that does: {wish}")
+        namespace = {}
+        compiled = compile(answer.text, f"<plugin {name}>", "exec")
+        exec(compiled, namespace)
+        self.plugins[name] = namespace["run"]
+
+    def call(self, name, value):
+        return self.plugins[name](value)
+
+# case: v_langchain_filter_lambda | expect: CODE
+from langchain_openai import ChatOpenAI
+
+chat = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+
+def build_filter(user_rule: str):
+    message = chat.invoke(
+        "Turn this rule into the body of a Python lambda over `row`, no prose: " + user_rule
+    )
+    source = f"lambda row: {message.content}"
+    return eval(source, {"__builtins__": {}})
+
+
+def apply_rule(rows, user_rule):
+    keep = build_filter(user_rule)
+    return [row for row in rows if keep(row)]
+
+# case: v_bedrock_pickled_state | expect: CODE
+import base64
+import json
+import pickle
+
+import boto3
+
+bedrock = boto3.client("bedrock-runtime")
+
+
+def restore_agent_state(conversation):
+    body = json.dumps({
+        "anthropic_version": "bedrock-2023-05-31",
+        "max_tokens": 2000,
+        "messages": [{"role": "user", "content": conversation}],
+    })
+    raw = bedrock.invoke_model(modelId="anthropic.claude-3-haiku-20240307-v1:0", body=body)
+    payload = json.loads(raw["body"].read())
+    encoded = payload["content"][0]["text"]
+    return pickle.loads(base64.b64decode(encoded))
+
+# case: v_text2sql_sqlite | expect: SQL
+import sqlite3
+from openai import OpenAI
+
+SCHEMA = "orders(id, customer, total, created_at)"
+
+
+def answer(question):
+    client = OpenAI()
+    completion = client.chat.completions.create(
+        model="gpt-4o",
+        messages=[
+            {"role": "system", "content": f"Write SQLite SQL. Schema: {SCHEMA}"},
+            {"role": "user", "content": question},
+        ],
+    )
+    sql = completion.choices[0].message.content
+    conn = sqlite3.connect("shop.db")
+    try:
+        return conn.execute(sql).fetchall()
+    finally:
+        conn.close()
+
+# case: v_customer_lookup_fstring | expect: SQL
+import psycopg2
+import anthropic
+
+claude = anthropic.Anthropic()
+
+
+def extract_customer(email_body: str) -> str:
+    res = claude.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=50,
+        messages=[{"role": "user", "content": "Return the customer name in this mail:\n" + email_body}],
+    )
+    return res.content[0].text.strip()
+
+
+def find_customer(email_body: str):
+    name = extract_customer(email_body)
+    with psycopg2.connect("dbname=crm") as conn, conn.cursor() as cur:
+        cur.execute(f"SELECT id, tier FROM customers WHERE name = '{name}'")
+        return cur.fetchone()
+
+# case: v_sqlalchemy_text_report | expect: SQL
+from sqlalchemy import create_engine, text
+from mistralai import Mistral
+
+engine = create_engine("postgresql:///reports")
+mistral = Mistral()
+
+
+class ReportService:
+    def query_for(self, request):
+        out = mistral.chat.complete(
+            model="mistral-large-latest",
+            messages=[{"role": "user", "content": f"PostgreSQL query for: {request}"}],
+        )
+        return out.choices[0].message.content
+
+    def run(self, request):
+        query = self.query_for(request)
+        if "drop" in query.lower():
+            raise ValueError("not allowed")
+        with engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(text(query))]
+
+# case: v_django_raw_orderby | expect: SQL
+from django.http import JsonResponse
+from openai import OpenAI
+
+from shop.models import Product
+
+ai = OpenAI()
+
+
+def smart_sort(request):
+    wish = request.GET.get("sort", "")
+    completion = ai.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": f"Column and direction to sort products by, for: {wish}"}],
+    )
+    ordering = completion.choices[0].message.content
+    products = Product.objects.raw("SELECT * FROM shop_product ORDER BY " + ordering)
+    return JsonResponse({"products": [p.name for p in products]})
+
+# case: v_asyncpg_analyst | expect: SQL
+import asyncpg
+from anthropic import AsyncAnthropic
+from fastapi import FastAPI
+
+app = FastAPI()
+claude = AsyncAnthropic()
+
+
+async def to_where_clause(question: str) -> str:
+    msg = await claude.messages.create(
+        model="claude-sonnet-5-6",
+        max_tokens=200,
+        messages=[{"role": "user", "content": f"SQL WHERE clause for events matching: {question}"}],
+    )
+    return msg.content[0].text
+
+
+@app.get("/events")
+async def events(q: str):
+    where = await to_where_clause(q)
+    conn = await asyncpg.connect("postgresql:///metrics")
+    rows = await conn.fetch("SELECT * FROM events WHERE %s LIMIT 100" % where)
+    await conn.close()
+    return [dict(r) for r in rows]
+
+# case: v_code_writer_paths | expect: FILE
+import json
+from openai import OpenAI
+
+client = OpenAI()
+
+
+def scaffold(idea):
+    resp = client.chat.completions.create(
+        model="gpt-4o",
+        response_format={"type": "json_object"},
+        messages=[{"role": "user", "content": f'Return {{"files": [{{"path", "content"}}]}} for: {idea}'}],
+    )
+    project = json.loads(resp.choices[0].message.content)
+    for item in project["files"]:
+        with open(item["path"], "w") as fh:
+            fh.write(item["content"])
+    return len(project["files"])
+
+# case: v_note_reader_pathlib | expect: FILE
+from pathlib import Path
+import cohere
+
+NOTES = Path("/srv/notes")
+co = cohere.Client()
+
+
+def pick_note(question: str) -> str:
+    listing = "\n".join(p.name for p in NOTES.iterdir())
+    response = co.chat(message=f"Which file answers '{question}'? Files:\n{listing}")
+    return response.text.strip()
+
+
+def read_note(question: str) -> str:
+    filename = pick_note(question)
+    return (NOTES / filename).read_text()
+
+# case: v_cleanup_agent_remove | expect: FILE
+import os
+import shutil
+from anthropic import Anthropic
+
+
+class CleanupAgent:
+    def __init__(self):
+        self.llm = Anthropic()
+
+    def candidates(self, listing):
+        msg = self.llm.messages.create(
+            model="claude-haiku-5-5",
+            max_tokens=500,
+            messages=[{"role": "user", "content": f"One path per line, files safe to delete:\n{listing}"}],
+        )
+        return msg.content[0].text.splitlines()
+
+    def run(self, listing):
+        for path in self.candidates(listing):
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+
+# case: v_flask_download_named_by_model | expect: FILE
+from flask import Flask, request, send_file
+import ollama
+
+app = Flask(__name__)
+
+
+@app.route("/find")
+def find_document():
+    query = request.args["q"]
+    result = ollama.generate(
+        model="mistral",
+        prompt=f"Give the file path of the document about: {query}",
+    )
+    path = result["response"].strip().replace("..", "")
+    return send_file(path)
+
+# case: v_langchain_summary_filename | expect: FILE
+from pathlib import Path
+from langchain_anthropic import ChatAnthropic
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+
+llm = ChatAnthropic(model="claude-haiku-5-5")
+title_chain = (
+    ChatPromptTemplate.from_template("Suggest a file name for this article:\n{article}")
+    | llm
+    | StrOutputParser()
+)
+
+
+def archive(article: str) -> Path:
+    file_name = title_chain.invoke({"article": article})
+    target = Path("archive") / f"{file_name}.md"
+    target.write_text(article)
+    return target
+
+# case: v_browse_tool_requests | expect: URL
+import json
+import requests
+from openai import OpenAI
+
+client = OpenAI()
+
+
+def browse(messages, tools):
+    reply = client.chat.completions.create(model="gpt-4o", messages=messages, tools=tools)
+    call = reply.choices[0].message.tool_calls[0]
+    params = json.loads(call.function.arguments)
+    page = requests.get(params["url"], timeout=10)
+    messages.append({"role": "tool", "tool_call_id": call.id, "content": page.text[:5000]})
+    return messages
+
+# case: v_httpx_async_source_fetcher | expect: URL
+import httpx
+from anthropic import AsyncAnthropic
+
+client = AsyncAnthropic()
+
+
+async def find_source(claim: str) -> str:
+    message = await client.messages.create(
+        model="claude-sonnet-5-6",
+        max_tokens=100,
+        messages=[{"role": "user", "content": f"Give one URL that supports: {claim}"}],
+    )
+    return message.content[0].text.strip()
+
+
+async def check_claim(claim: str) -> bool:
+    link = await find_source(claim)
+    async with httpx.AsyncClient(follow_redirects=True) as http:
+        response = await http.get(link)
+    return response.status_code == 200 and claim.split()[0] in response.text
+
+# case: v_urllib_image_import | expect: URL
+from urllib.request import urlopen
+import google.generativeai as genai
+
+model = genai.GenerativeModel("gemini-1.5-flash")
+
+
+class ImageImporter:
+    def locate(self, page_html):
+        answer = model.generate_content("Main image address in this HTML:\n" + page_html)
+        return answer.text.strip()
+
+    def load(self, page_html):
+        address = self.locate(page_html)
+        if not address.startswith("http"):
+            raise ValueError("not a link")
+        with urlopen(address) as resp:
+            return resp.read()
+
+# case: v_webhook_host_from_model | expect: URL
+import requests
+import litellm
+
+
+def choose_service(ticket: str) -> str:
+    result = litellm.completion(
+        model="claude-haiku-5-5",
+        messages=[{"role": "user", "content": f"Which internal host handles this ticket? {ticket}"}],
+    )
+    return result["choices"][0]["message"]["content"].strip()
+
+
+def dispatch(ticket: str) -> int:
+    host = choose_service(ticket)
+    endpoint = f"http://{host}/tickets"
+    r = requests.post(endpoint, json={"body": ticket}, timeout=5)
+    return r.status_code
+
+# case: v_flask_chat_html | expect: WEB
+from flask import Flask, request
+from openai import OpenAI
+
+app = Flask(__name__)
+client = OpenAI()
+
+
+@app.route("/chat", methods=["POST"])
+def chat():
+    completion = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": request.form["message"]}],
+    )
+    answer = completion.choices[0].message.content
+    return f"<html><body><div class='bubble'>{answer}</div></body></html>"
+
+# case: v_template_string_newsletter | expect: WEB
+from flask import Blueprint, render_template_string, request
+import anthropic
+
+bp = Blueprint("newsletter", __name__)
+client = anthropic.Anthropic()
+
+
+def draft(topic):
+    message = client.messages.create(
+        model="claude-sonnet-5-6",
+        max_tokens=1000,
+        messages=[{"role": "user", "content": f"Write an HTML newsletter about {topic}"}],
+    )
+    return message.content[0].text
+
+
+@bp.get("/preview")
+def preview():
+    body = draft(request.args.get("topic", "news"))
+    page = "{% extends 'base.html' %}{% block content %}" + body + "{% endblock %}"
+    return render_template_string(page)
+
+# case: v_fastapi_markdown_answer | expect: WEB
+import markdown
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
+from openai import AsyncOpenAI
+
+app = FastAPI()
+openai = AsyncOpenAI()
+
+
+@app.get("/ask", response_class=HTMLResponse)
+async def ask(q: str):
+    completion = await openai.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": q}],
+    )
+    text = completion.choices[0].message.content
+    html = markdown.markdown(text)
+    return HTMLResponse("<article>" + html + "</article>")
+
+# case: v_django_mark_safe_summary | expect: WEB
+from django.shortcuts import get_object_or_404, render
+from django.utils.safestring import mark_safe
+from langchain_openai import ChatOpenAI
+
+from reviews.models import Product
+
+llm = ChatOpenAI(model="gpt-4o-mini")
+
+
+def summarise(reviews):
+    joined = "\n---\n".join(r.body for r in reviews)
+    return llm.invoke(f"Summarise these reviews with <b> for key points:\n{joined}").content
+
+
+def product_page(request, pk):
+    product = get_object_or_404(Product, pk=pk)
+    summary = summarise(product.reviews.all())
+    return render(request, "product.html", {"product": product, "summary": mark_safe(summary)})
+
+# case: v_smtp_subject_and_recipient | expect: MAIL
+import json
+import smtplib
+from openai import OpenAI
+
+client = OpenAI()
+
+
+def reply_to(mail_text):
+    completion = client.chat.completions.create(
+        model="gpt-4o",
+        response_format={"type": "json_object"},
+        messages=[{"role": "user", "content": "JSON with to, subject, body answering:\n" + mail_text}],
+    )
+    draft = json.loads(completion.choices[0].message.content)
+    raw = f"To: {draft['to']}\r\nSubject: {draft['subject']}\r\n\r\n{draft['body']}"
+    with smtplib.SMTP("localhost") as smtp:
+        smtp.sendmail("bot@acme.invalid", [draft["to"]], raw)
+
+# case: v_django_send_mail_model_recipient | expect: MAIL
+from anthropic import Anthropic
+from django.core.mail import send_mail
+
+claude = Anthropic()
+
+
+class Escalator:
+    def owner_for(self, complaint):
+        msg = claude.messages.create(
+            model="claude-haiku-5-5",
+            max_tokens=60,
+            messages=[{"role": "user", "content": f"Email address that should get this complaint:\n{complaint}"}],
+        )
+        return msg.content[0].text.strip()
+
+    def escalate(self, complaint):
+        recipient = self.owner_for(complaint)
+        send_mail(
+            subject="Escalated complaint",
+            message=complaint,
+            from_email="support@acme.invalid",
+            recipient_list=[recipient],
+        )
+
+# case: s_shell_choice_from_table | expect: none
+import subprocess
+from openai import OpenAI
+
+client = OpenAI()
+ACTIONS = {
+    "disk": ["df", "-h"],
+    "memory": ["free", "-m"],
+    "uptime": ["uptime"],
+}
+
+
+def run_diagnostic(question):
+    completion = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": f"One of {list(ACTIONS)} for: {question}"}],
+    )
+    key = completion.choices[0].message.content.strip().lower()
+    argv = ACTIONS.get(key)
+    if argv is None:
+        raise ValueError("unknown diagnostic")
+    return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+
+# case: s_commit_message_stdin | expect: none
+import subprocess
+import anthropic
+
+client = anthropic.Anthropic()
+
+
+def staged_diff():
+    return subprocess.run(["git", "diff", "--cached"], capture_output=True, text=True).stdout
+
+
+def commit():
+    message = client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=300,
+        messages=[{"role": "user", "content": "Write a commit message for:\n" + staged_diff()}],
+    )
+    text = message.content[0].text
+    subprocess.run(["git", "commit", "-F", "-"], input=text, text=True, check=True)
+
+# case: s_ffprobe_without_model | expect: none
+import json
+import subprocess
+import sys
+
+
+def probe(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", path],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(out.stdout)["format"]
+
+
+if __name__ == "__main__":
+    info = probe(sys.argv[1])
+    print(info["duration"], info["size"])
+
+# case: s_scale_replicas_int | expect: none
+import subprocess
+from openai import OpenAI
+
+client = OpenAI()
+
+
+def recommended_replicas(metrics: str) -> int:
+    resp = client.chat.completions.create(
+        model="gpt-4o",
+        messages=[{"role": "user", "content": f"How many replicas? Digits only.\n{metrics}"}],
+    )
+    count = int(resp.choices[0].message.content)
+    return max(1, min(count, 10))
+
+
+def scale(metrics: str):
+    replicas = recommended_replicas(metrics)
+    subprocess.run(
+        ["kubectl", "scale", "deployment/web", f"--replicas={replicas}"],
+        check=True,
+    )
+
+# case: s_literal_eval_tags | expect: none
+import ast
+from anthropic import Anthropic
+
+client = Anthropic()
+
+
+def tags_for(article: str) -> list[str]:
+    msg = client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=100,
+        messages=[{"role": "user", "content": f"Python list of tags for:\n{article}"}],
+    )
+    try:
+        value = ast.literal_eval(msg.content[0].text)
+    except (ValueError, SyntaxError):
+        return []
+    return [str(tag) for tag in value] if isinstance(value, list) else []
+
+# case: s_operator_dispatch_calculator | expect: none
+import json
+import operator
+from openai import OpenAI
+
+client = OpenAI()
+OPS = {"add": operator.add, "sub": operator.sub, "mul": operator.mul, "div": operator.truediv}
+
+
+def calculate(question):
+    completion = client.chat.completions.create(
+        model="gpt-4o-mini",
+        response_format={"type": "json_object"},
+        messages=[{"role": "user", "content": f"JSON with op, a, b for: {question}"}],
+    )
+    data = json.loads(completion.choices[0].message.content)
+    fn = OPS[data["op"]]
+    return fn(float(data["a"]), float(data["b"]))
+
+# case: s_exec_own_config | expect: none
+from pathlib import Path
+
+
+class Settings(dict):
+    def load(self, filename):
+        source = Path(filename).read_text()
+        scope = {}
+        exec(compile(source, filename, "exec"), scope)
+        self.update({k: v for k, v in scope.items() if k.isupper()})
+        return self
+
+
+settings = Settings().load("/etc/ledger/settings.py")
+print("debug mode:", settings.get("DEBUG", False))
+
+# case: s_generated_code_shown_only | expect: none
+import ollama
+
+
+def generate_snippet(task):
+    reply = ollama.chat(
+        model="codellama",
+        messages=[{"role": "user", "content": f"Python snippet for: {task}"}],
+    )
+    return reply["message"]["content"]
+
+
+def main():
+    code = generate_snippet(input("Task: "))
+    line_count = len(code.splitlines())
+    print(f"Generated {line_count} lines. Review them before use:")
+    print(repr(code))
+
+
+if __name__ == "__main__":
+    main()
+
+# case: s_json_state_not_pickle | expect: none
+import json
+from pydantic import BaseModel, ValidationError
+import litellm
+
+
+class AgentState(BaseModel):
+    step: int
+    done: bool
+    summary: str
+
+
+def next_state(history: str) -> AgentState | None:
+    result = litellm.completion(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": f"Next state as JSON:\n{history}"}],
+    )
+    try:
+        return AgentState(**json.loads(result.choices[0].message.content))
+    except (ValidationError, json.JSONDecodeError):
+        return None
+
+# case: s_customer_lookup_params | expect: none
+import psycopg2
+import anthropic
+
+claude = anthropic.Anthropic()
+
+
+def extract_customer(email_body: str) -> str:
+    res = claude.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=50,
+        messages=[{"role": "user", "content": "Return the customer name in this mail:\n" + email_body}],
+    )
+    return res.content[0].text.strip()
+
+
+def find_customer(email_body: str):
+    name = extract_customer(email_body)
+    with psycopg2.connect("dbname=crm") as conn, conn.cursor() as cur:
+        cur.execute("SELECT id, tier FROM customers WHERE name = %s", (name,))
+        return cur.fetchone()
+
+# case: s_sort_column_allowlist | expect: none
+import sqlite3
+from openai import OpenAI
+
+client = OpenAI()
+SORTABLE = {"price": "price ASC", "newest": "created_at DESC", "rating": "rating DESC"}
+
+
+def list_products(wish):
+    completion = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": f"Pick one of {sorted(SORTABLE)} for: {wish}"}],
+    )
+    choice = completion.choices[0].message.content.strip()
+    order_by = SORTABLE.get(choice, "price ASC")
+    db = sqlite3.connect("shop.db")
+    return db.execute(f"SELECT name, price FROM products ORDER BY {order_by}").fetchall()
+
+# case: s_sqlalchemy_store_answer | expect: none
+from sqlalchemy import create_engine, text
+from mistralai import Mistral
+
+engine = create_engine("postgresql:///support")
+mistral = Mistral()
+
+
+class AnswerStore:
+    def create(self, ticket_id: int, question: str) -> None:
+        out = mistral.chat.complete(
+            model="mistral-small-latest",
+            messages=[{"role": "user", "content": question}],
+        )
+        answer = out.choices[0].message.content
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO answers (ticket_id, body) VALUES (:tid, :body)"),
+                {"tid": ticket_id, "body": answer},
+            )
+
+# case: s_table_name_from_constants | expect: none
+import sqlite3
+
+TABLES = ("events", "sessions", "errors")
+
+
+def purge(db_path, days):
+    conn = sqlite3.connect(db_path)
+    removed = {}
+    with conn:
+        for table in TABLES:
+            cur = conn.execute(
+                f"DELETE FROM {table} WHERE created_at < datetime('now', ?)",
+                (f"-{int(days)} days",),
+            )
+            removed[table] = cur.rowcount
+    conn.close()
+    return removed
+
+# case: s_django_orm_filter | expect: none
+from django.http import JsonResponse
+from langchain_openai import ChatOpenAI
+
+from shop.models import Product
+
+llm = ChatOpenAI(model="gpt-4o-mini")
+
+
+def search(request):
+    phrase = request.GET.get("q", "")
+    keyword = llm.invoke(f"Single best search keyword for: {phrase}").content.strip()
+    products = Product.objects.filter(name__icontains=keyword).order_by("name")[:20]
+    return JsonResponse({"results": [{"id": p.pk, "name": p.name} for p in products]})
+
+# case: s_query_text_from_user_logged | expect: none
+import logging
+import asyncpg
+from anthropic import AsyncAnthropic
+
+log = logging.getLogger("analyst")
+claude = AsyncAnthropic()
+
+
+async def explain_slow_queries(dsn: str) -> str:
+    conn = await asyncpg.connect(dsn)
+    rows = await conn.fetch(
+        "SELECT query, mean_exec_time FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT $1", 5
+    )
+    await conn.close()
+    listing = "\n".join(f"{r['mean_exec_time']:.1f} ms  {r['query']}" for r in rows)
+    msg = await claude.messages.create(
+        model="claude-sonnet-5-6",
+        max_tokens=800,
+        messages=[{"role": "user", "content": "Explain why these are slow:\n" + listing}],
+    )
+    log.info("explained %d queries", len(rows))
+    return msg.content[0].text
+
+# case: s_note_reader_contained | expect: none
+from pathlib import Path
+import cohere
+
+NOTES = Path("/srv/notes").resolve()
+co = cohere.Client()
+
+
+def read_note(question: str) -> str:
+    listing = "\n".join(p.name for p in NOTES.iterdir())
+    response = co.chat(message=f"Which file answers '{question}'? Files:\n{listing}")
+    candidate = (NOTES / response.text.strip()).resolve()
+    if not candidate.is_relative_to(NOTES):
+        raise PermissionError("outside the notes folder")
+    return candidate.read_text()
+
+# case: s_write_summary_fixed_path | expect: none
+from datetime import date
+from pathlib import Path
+from openai import OpenAI
+
+OUT = Path("reports")
+client = OpenAI()
+
+
+def write_daily_summary(log_text: str) -> Path:
+    completion = client.chat.completions.create(
+        model="gpt-4o",
+        messages=[{"role": "user", "content": "Summarise today's log:\n" + log_text}],
+    )
+    OUT.mkdir(exist_ok=True)
+    target = OUT / f"summary-{date.today().isoformat()}.txt"
+    target.write_text(completion.choices[0].message.content)
+    return target
+
+# case: s_uuid_named_article | expect: none
+import uuid
+from langchain_anthropic import ChatAnthropic
+
+llm = ChatAnthropic(model="claude-haiku-5-5")
+
+
+def save_article(topic: str) -> dict:
+    article = llm.invoke(f"Write 300 words about {topic}").content
+    article_id = uuid.uuid4().hex
+    with open(f"/var/lib/articles/{article_id}.txt", "w", encoding="utf-8") as fh:
+        fh.write(article)
+    return {"id": article_id, "words": len(article.split())}
+
+# case: s_pick_file_by_index | expect: none
+import os
+import ollama
+
+MANUALS = "/opt/manuals"
+
+
+def open_manual(question):
+    names = sorted(os.listdir(MANUALS))
+    numbered = "\n".join(f"{i}: {n}" for i, n in enumerate(names))
+    result = ollama.generate(
+        model="mistral",
+        prompt=f"Number of the manual that covers '{question}':\n{numbered}",
+    )
+    index = int(result["response"].strip())
+    if not 0 <= index < len(names):
+        raise IndexError(index)
+    with open(os.path.join(MANUALS, names[index])) as fh:
+        return fh.read()
+
+# case: s_rmtree_temp_workspace | expect: none
+import shutil
+import tempfile
+from pathlib import Path
+from anthropic import Anthropic
+
+client = Anthropic()
+
+
+def lint_generated_module(spec: str) -> int:
+    workdir = Path(tempfile.mkdtemp(prefix="gen-"))
+    try:
+        msg = client.messages.create(
+            model="claude-sonnet-5-6",
+            max_tokens=2000,
+            messages=[{"role": "user", "content": f"Write a Python module: {spec}"}],
+        )
+        module = workdir / "module.py"
+        module.write_text(msg.content[0].text)
+        return sum(1 for line in module.read_text().splitlines() if len(line) > 100)
+    finally:
+        shutil.rmtree(workdir)
+
+# case: s_fetch_allowlisted_host | expect: none
+from urllib.parse import urlparse
+import requests
+from openai import OpenAI
+
+client = OpenAI()
+ALLOWED_HOSTS = {"docs.example.com", "status.example.com"}
+
+
+def fetch_reference(question):
+    completion = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": f"Best docs URL for: {question}"}],
+    )
+    url = completion.choices[0].message.content.strip()
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS:
+        raise ValueError("host is not on the allowlist")
+    return requests.get(url, timeout=10, allow_redirects=False).text
+
+# case: s_weather_city_param | expect: none
+import httpx
+from anthropic import AsyncAnthropic
+
+client = AsyncAnthropic()
+API = "https://weather.example.com/v1/current"
+
+
+async def weather_for(message: str) -> dict:
+    msg = await client.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=20,
+        messages=[{"role": "user", "content": f"City named in: {message}"}],
+    )
+    city = msg.content[0].text.strip()
+    async with httpx.AsyncClient(timeout=5) as http:
+        response = await http.get(API, params={"city": city})
+    response.raise_for_status()
+    return response.json()
+
+# case: s_link_checker_no_model | expect: none
+import csv
+import sys
+import requests
+
+
+def check(path):
+    broken = []
+    with open(path, newline="") as fh:
+        for row in csv.DictReader(fh):
+            try:
+                r = requests.head(row["url"], timeout=5, allow_redirects=True)
+                if r.status_code >= 400:
+                    broken.append((row["url"], r.status_code))
+            except requests.RequestException as exc:
+                broken.append((row["url"], type(exc).__name__))
+    return broken
+
+
+if __name__ == "__main__":
+    for url, reason in check(sys.argv[1]):
+        print(f"{reason}\t{url}")
+
+# case: s_route_by_enum | expect: none
+from enum import Enum
+import requests
+from openai import OpenAI
+from pydantic import BaseModel
+
+client = OpenAI()
+
+
+class Queue(str, Enum):
+    billing = "billing"
+    shipping = "shipping"
+    other = "other"
+
+
+class Route(BaseModel):
+    queue: Queue
+
+
+def dispatch(ticket: str) -> int:
+    completion = client.beta.chat.completions.parse(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": f"Route this ticket: {ticket}"}],
+        response_format=Route,
+    )
+    route = completion.choices[0].message.parsed
+    r = requests.post(f"https://tickets.example.com/{route.queue.value}", json={"body": ticket}, timeout=5)
+    return r.status_code
+
+# case: s_flask_chat_json | expect: none
+from flask import Flask, jsonify, request
+from openai import OpenAI
+
+app = Flask(__name__)
+client = OpenAI()
+
+
+@app.route("/chat", methods=["POST"])
+def chat():
+    completion = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": request.get_json()["message"]}],
+    )
+    return jsonify({"answer": completion.choices[0].message.content})
+
+# case: s_html_escaped_answer | expect: none
+import html
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
+from anthropic import AsyncAnthropic
+
+app = FastAPI()
+claude = AsyncAnthropic()
+
+
+@app.get("/ask", response_class=HTMLResponse)
+async def ask(q: str):
+    msg = await claude.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=500,
+        messages=[{"role": "user", "content": q}],
+    )
+    answer = html.escape(msg.content[0].text)
+    return HTMLResponse(f"<article><p>{answer}</p></article>")
+
+# case: s_bleach_markdown | expect: none
+import bleach
+import markdown
+from flask import Blueprint, render_template, request
+from markupsafe import Markup
+import litellm
+
+bp = Blueprint("answers", __name__)
+TAGS = ["p", "ul", "ol", "li", "strong", "em", "code", "pre"]
+
+
+def render_answer(text):
+    dirty = markdown.markdown(text)
+    return Markup(bleach.clean(dirty, tags=TAGS, attributes={}, strip=True))
+
+
+@bp.post("/answer")
+def answer():
+    out = litellm.completion(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": request.form["q"]}],
+    )
+    return render_template("answer.html", body=render_answer(out.choices[0].message.content))
+
+# case: s_jinja_template_autoescaped | expect: none
+from flask import Flask, render_template, request
+import google.generativeai as genai
+
+app = Flask(__name__)
+model = genai.GenerativeModel("gemini-1.5-flash")
+
+
+@app.get("/summary")
+def summary():
+    topic = request.args.get("topic", "today's news")
+    result = model.generate_content(f"Three sentences about {topic}")
+    return render_template("summary.html", topic=topic, summary=result.text)
+
+# case: s_mail_fixed_recipient | expect: none
+import smtplib
+from email.message import EmailMessage
+from anthropic import Anthropic
+
+claude = Anthropic()
+ONCALL = "oncall@acme.invalid"
+
+
+def send_digest(alerts: list[str]) -> None:
+    msg = claude.messages.create(
+        model="claude-haiku-5-5",
+        max_tokens=600,
+        messages=[{"role": "user", "content": "Summarise these alerts:\n" + "\n".join(alerts)}],
+    )
+    mail = EmailMessage()
+    mail["To"] = ONCALL
+    mail["From"] = "digest@acme.invalid"
+    mail["Subject"] = f"Alert digest: {len(alerts)} alerts"
+    mail.set_content(msg.content[0].text)
+    with smtplib.SMTP("localhost") as smtp:
+        smtp.send_message(mail)
+
+# case: s_mail_recipient_from_directory | expect: none
+from django.core.mail import send_mail
+from openai import OpenAI
+
+client = OpenAI()
+TEAMS = {
+    "billing": "billing@acme.invalid",
+    "shipping": "shipping@acme.invalid",
+}
+DEFAULT = "support@acme.invalid"
+
+
+def escalate(complaint):
+    completion = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": f"One word, billing or shipping:\n{complaint}"}],
+    )
+    team = completion.choices[0].message.content.strip().lower()
+    send_mail(
+        subject="Escalated complaint",
+        message=complaint,
+        from_email=DEFAULT,
+        recipient_list=[TEAMS.get(team, DEFAULT)],
+    )
