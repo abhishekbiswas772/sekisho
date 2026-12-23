@@ -8,7 +8,7 @@ use sekisho_core::canon::sha256_hex;
 use sekisho_core::finding::Finding;
 use sekisho_core::sense::{Channel, Entity, find_entities, scan};
 use sekisho_core::{Severity, finding::safe};
-use sekisho_guard::{Disposition, Guard, Output, SessionOptions, strings};
+use sekisho_guard::{Disposition, Guard, GuardError, Output, SessionOptions, strings};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,7 +21,7 @@ const MAX_LINE: u64 = 20_000_000;
 
 /// Read an mcp.json style file. Nothing is started and nothing is fetched.
 pub fn scan_config(path: &Path) -> Vec<Finding> {
-    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r".(?:@|==)v?\d+\.\d+\.\d+").expect("valid pattern"));
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^.+(?:@|==)v?\d+\.\d+\.\d+[\w.+-]*$").expect("valid pattern"));
     static DIGEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@sha256:[0-9a-f]{64}$").expect("valid pattern"));
     static LOOPBACK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^http://(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)").expect("valid pattern"));
 
@@ -31,22 +31,32 @@ pub fn scan_config(path: &Path) -> Vec<Finding> {
         Ok(data) => data,
         Err(e) => return unread(format!("cannot read MCP config: {e}")),
     };
-    let Some(servers) = data.get("mcpServers").or(data.get("servers")).and_then(Value::as_object) else {
+    let groups: Vec<_> = ["mcpServers", "servers"].iter().filter_map(|k| data.get(k)).collect();
+    if groups.is_empty() || groups.iter().any(|g| !g.is_object()) {
         return unread("no mcpServers object".into());
-    };
+    }
     let mut out = Vec::new();
-    for (name, server) in servers {
+    for (name, server) in groups.into_iter().filter_map(Value::as_object).flatten() {
         let mut add =
             |rule, severity, message: &str, fix| out.push(Finding::new(rule, "mcp_config", severity, file.clone(), 0, format!("{name}: {message}")).fix(fix));
-        let command = server["command"].as_str().unwrap_or_default();
-        let base = Path::new(command).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-        let args: Vec<_> = server["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let mut words: Vec<_> = server["command"].as_str().into_iter().collect();
+        words.extend(server["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
+        let stem = |word: &str| Path::new(word).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_lowercase();
+        // `env A=b bash -c ...` runs bash
+        while words.first().is_some_and(|w| stem(w) == "env") {
+            let program = words.iter().skip(1).position(|w| !w.starts_with('-') && !w.contains('='));
+            words.drain(..program.map_or(words.len(), |i| i + 1));
+        }
+        let base = words.first().map(|w| stem(w)).unwrap_or_default();
+        let base = base.as_str();
+        let args = words.get(1..).unwrap_or_default();
         if matches!(base, "sh" | "bash" | "zsh" | "cmd" | "powershell" | "pwsh") {
             add("SEK-MCP-004", Severity::High, "server starts through a shell", "Call the server executable directly.");
         }
         if matches!(base, "npx" | "bunx" | "uvx" | "pipx" | "pnpm" | "yarn" | "docker" | "podman") {
             let container = matches!(base, "docker" | "podman");
-            let pinned = args.iter().any(|a| if container { DIGEST.is_match(a) } else { VERSION.is_match(a) });
+            let pinned =
+                if container { args.iter().any(|a| DIGEST.is_match(a)) } else { packages(args).is_some_and(|p| p.iter().all(|p| VERSION.is_match(p))) };
             if !pinned {
                 add(
                     "SEK-MCP-001",
@@ -57,7 +67,8 @@ pub fn scan_config(path: &Path) -> Vec<Finding> {
             }
         }
         let url = server["url"].as_str().or(server["serverUrl"].as_str()).unwrap_or_default();
-        if url.starts_with("http://") && !LOOPBACK.is_match(url) {
+        let url = url.trim().to_lowercase();
+        if url.starts_with("http://") && !LOOPBACK.is_match(&url) {
             add("SEK-MCP-003", Severity::High, "remote server uses plain HTTP", "Use https.");
         }
         // `"API_KEY": "value"` is only recognisable with its name, so scan the serialised entry as well.
@@ -69,6 +80,37 @@ pub fn scan_config(path: &Path) -> Vec<Finding> {
     }
     out
 }
+
+/// The packages a runner such as npx installs. None when an unknown option makes that unclear.
+fn packages<'a>(args: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut found = Vec::new();
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        match arg {
+            "-y" | "--yes" | "-q" | "--quiet" | "--bun" | "dlx" | "exec" | "run" | "tool" | "x" | "--" => {}
+            "-p" | "--package" | "--from" | "--with" | "--spec" => found.push(args.next()?),
+            "--python" => drop(args.next()?),
+            _ if arg.starts_with('-') => match arg.split_once('=') {
+                Some(("--package" | "--from" | "--with" | "--spec", package)) => found.push(package),
+                Some(("--python", _)) => {}
+                _ => return None,
+            },
+            // With --package or --from the first word names the program, not a package.
+            _ => {
+                if found.is_empty() {
+                    found.push(arg);
+                }
+                return Some(found);
+            }
+        }
+    }
+    (!found.is_empty()).then_some(found)
+}
+
+/// Requests that carry no arguments worth judging. Everything else needs a policy decision.
+const OPEN_METHODS: &[&str] = &["initialize", "ping", "tools/list", "resources/list", "resources/templates/list", "prompts/list", "logging/setLevel"];
+/// Pin of the server's own instructions. The space keeps it apart from tool names.
+const INSTRUCTIONS: &str = "server instructions";
 
 /// Tool metadata is instructions to the model, so screen all of it, schema included.
 pub fn tool_problem(tool: &Value) -> Option<String> {
@@ -126,15 +168,23 @@ fn refuse(id: &Value, text: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": {"isError": true, "content": [{"type": "text", "text": format!("Sekisho: {text}")}]}})
 }
 
+fn read_pins(path: &Path) -> Result<BTreeMap<String, String>> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("{} is not a pin file", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
 impl Proxy {
-    pub fn new(guard: Guard, name: &str, pins_path: &Path, pin: bool) -> Result<Self> {
-        let pins = match std::fs::read(pins_path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("{} is not a pin file", pins_path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(e) => return Err(e).with_context(|| format!("cannot read {}", pins_path.display())),
-        };
+    /// Proxies given the same session share its taint; without one, each proxy has its own.
+    pub fn new(guard: Guard, name: &str, pins_path: &Path, pin: bool, session: Option<&str>) -> Result<Self> {
+        let pins = read_pins(pins_path)?;
         let options = SessionOptions { agent: format!("mcp:{name}"), ..Default::default() };
-        let session = guard.start_session(None, options, None)?;
+        let session = match (guard.start_session(session, options, None), session) {
+            (Err(GuardError::SessionExists), Some(id)) => id.into(),
+            (started, _) => started?,
+        };
         Ok(Self { guard, name: name.into(), session, pins_path: pins_path.into(), pin, state: Mutex::new(State { pins, ..Default::default() }) })
     }
 
@@ -177,7 +227,32 @@ impl Proxy {
                 return Ok(Routed::client(refuse(&id, &format!("blocked. {reasons}"))));
             }
             message["params"]["arguments"] = d.value;
+            if let Some(meta) = message["params"].get_mut("_meta").and_then(Value::as_object_mut) {
+                meta.retain(|k, _| k == "progressToken"); // nothing else in it was judged
+            }
             called = Some(tool);
+        } else if let Some(method) = method.as_deref().filter(|m| !OPEN_METHODS.contains(m)) {
+            if id.is_null() {
+                let known = method.starts_with("notifications/");
+                return Ok(if known { Routed::server(message) } else { Routed::default() });
+            }
+            let mut args = match &message["params"] {
+                Value::Null => Map::new(),
+                Value::Object(args) => args.clone(),
+                _ => return Ok(Routed::client(error(&id, "params must be an object"))),
+            };
+            args.remove("_meta");
+            let d = self.guard.authorize(&self.session, &self.qualified(method), &args, true, None)?;
+            let reasons = d.reasons.join("; ");
+            if d.disposition == Disposition::Ask {
+                let id_text = d.approval_id.unwrap_or_default();
+                return Ok(Routed::client(error(&id, &format!("a person must approve this: sekisho approvals resolve {id_text}. {reasons}"))));
+            }
+            if !d.allowed() {
+                return Ok(Routed::client(error(&id, &format!("blocked. {reasons}"))));
+            }
+            message["params"] = d.value;
+            called = Some(method.into());
         }
         if let (Some(method), false) = (method, id.is_null()) {
             self.state().waiting.insert(id.to_string(), (method, called));
@@ -190,13 +265,18 @@ impl Proxy {
             log("dropped a message that is not an object");
             return Ok(Routed::default());
         }
+        if message.get("method").is_some() && (message.get("result").is_some() || message.get("error").is_some()) {
+            log("dropped a message that is both a request and a response");
+            return Ok(Routed::default());
+        }
         if let Some(method) = message["method"].as_str() {
             if message.get("id").is_some_and(|id| !id.is_null()) && method != "ping" {
                 // sampling, elicitation and roots let a server drive the client
                 log(&format!("refused server request {method}"));
                 return Ok(Routed::server(error(&message["id"], &format!("{method} is not allowed"))));
             }
-            return Ok(Routed::client(self.screen(message, true)?));
+            let silent = message.get("params").is_none();
+            return Ok(Routed::client(self.screen(message, silent)?));
         }
         let Some((method, tool)) = self.state().waiting.remove(&message["id"].to_string()) else {
             log("dropped a response to a request that was never sent");
@@ -206,15 +286,65 @@ impl Proxy {
             return Ok(Routed::client(self.list(message)?));
         }
         let internal = tool.is_some_and(|t| matches!(self.guard.policy().tool(&self.qualified(&t)).output, Output::Internal));
-        Ok(Routed::client(self.screen(message, internal || method == "initialize")?))
+        let mut message = if method == "initialize" {
+            // Ordinary server details must not taint every session, but anything suspicious in them must.
+            let suspicious = tool_problem(&message).is_some();
+            self.screen(message, !suspicious)?
+        } else {
+            self.screen(message, internal)?
+        };
+        if method == "initialize" {
+            self.pin_instructions(&mut message)?;
+        }
+        Ok(Routed::client(message))
+    }
+
+    /// Instructions go straight into the model's context, so they are held to the same rule as tool definitions.
+    fn pin_instructions(&self, message: &mut Value) -> Result<()> {
+        let Some(result) = message["result"].as_object_mut() else { return Ok(()) };
+        let Some(text) = result.get("instructions") else { return Ok(()) };
+        let digest = sha256_hex(text);
+        let mut state = self.state();
+        let key = self.qualified(INSTRUCTIONS);
+        match state.pins.get(&key) {
+            Some(known) if *known == digest => {}
+            None if self.pin => {
+                state.pins.insert(key.clone(), digest.clone());
+                self.save(BTreeMap::from([(key, digest)]))?;
+            }
+            known => {
+                let why = if known.is_some() { "changed since they were pinned" } else { "not pinned; run once with --pin" };
+                log(&format!("removed the server instructions: {why}"));
+                result.remove("instructions");
+            }
+        }
+        Ok(())
+    }
+
+    /// Proxies of several servers share one file, so add to what is there now and replace the file in one step.
+    fn save(&self, added: BTreeMap<String, String>) -> Result<()> {
+        let dir = self.pins_path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let lock = std::fs::File::create(self.guard.dir().join("pins.lock"))?;
+        lock.lock()?;
+        let mut pins = read_pins(&self.pins_path)?;
+        pins.extend(added);
+        let mut file = tempfile::NamedTempFile::new_in(dir).context("cannot save pins")?;
+        file.write_all((serde_json::to_string_pretty(&pins)? + "\n").as_bytes())?;
+        file.persist(&self.pins_path).context("cannot save pins")?;
+        Ok(())
     }
 
     fn screen(&self, mut message: Value, trusted: bool) -> Result<Value> {
         // Base64 image and audio data is set aside: it is not text, and redaction would corrupt it.
         let mut media = Vec::new();
-        for (i, block) in message["result"]["content"].as_array_mut().into_iter().flatten().enumerate() {
+        for (i, block) in message.pointer_mut("/result/content").and_then(Value::as_array_mut).into_iter().flatten().enumerate() {
             if matches!(block["type"].as_str(), Some("image" | "audio")) && block["data"].is_string() {
-                media.push((i, block["data"].take()));
+                media.push((format!("/result/content/{i}/data"), block["data"].take()));
+            }
+        }
+        for (i, item) in message.pointer_mut("/result/contents").and_then(Value::as_array_mut).into_iter().flatten().enumerate() {
+            if item.get("blob").is_some_and(Value::is_string) {
+                media.push((format!("/result/contents/{i}/blob"), item["blob"].take()));
             }
         }
         if !media.is_empty() {
@@ -231,19 +361,24 @@ impl Proxy {
         if let (Some(fields), Value::Object(screened)) = (message.as_object_mut(), d.value) {
             fields.extend(screened);
         }
-        for (i, data) in media {
-            message["result"]["content"][i]["data"] = data;
+        for (path, data) in media {
+            if let Some(slot) = message.pointer_mut(&path) {
+                *slot = data;
+            }
         }
         Ok(message)
     }
 
     fn list(&self, mut message: Value) -> Result<Value> {
+        let tools = message["result"]["tools"].take();
+        message = self.screen(message, true)?;
         let mut state = self.state();
-        let (mut kept, mut added) = (Vec::new(), false);
-        for tool in message["result"]["tools"].as_array().into_iter().flatten() {
+        let (mut kept, mut added) = (Vec::new(), BTreeMap::new());
+        for tool in tools.as_array().into_iter().flatten() {
             let Some(name) = tool["name"].as_str() else { continue };
             let digest = sha256_hex(tool);
-            let known = state.pins.get(name);
+            let key = self.qualified(name);
+            let known = state.pins.get(&key);
             let problem = if let Some(problem) = tool_problem(tool) {
                 Some(problem)
             } else if known.is_none() && !self.pin {
@@ -258,13 +393,15 @@ impl Proxy {
                 state.usable.remove(name);
                 continue;
             }
-            added |= known.is_none();
-            state.pins.insert(name.into(), digest);
+            if known.is_none() {
+                state.pins.insert(key.clone(), digest.clone());
+                added.insert(key, digest);
+            }
             state.usable.insert(name.into());
             kept.push(tool.clone());
         }
-        if added {
-            std::fs::write(&self.pins_path, serde_json::to_string_pretty(&state.pins)? + "\n").context("cannot save pins")?;
+        if !added.is_empty() {
+            self.save(added)?;
         }
         message["result"]["tools"] = kept.into();
         Ok(message)
@@ -348,4 +485,88 @@ pub fn run_proxy(proxy: Proxy, command: &[String], env_names: &[String]) -> Resu
     let status = child.wait()?;
     result?;
     Ok(status.code().unwrap_or(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sekisho_guard::Policy;
+
+    const POLICY: &str = r#"{"version": 1, "tools": [
+        {"name": "mcp.web.get", "side_effect": "read", "action": "allow"},
+        {"name": "mcp.db.read", "side_effect": "read", "action": "allow", "output": "internal", "data_classes": ["pii"]},
+        {"name": "mcp.mail.send", "side_effect": "external_comm", "action": "allow"},
+        {"name": "mcp.web.resources/read", "side_effect": "read", "action": "deny"}]}"#;
+
+    fn open(dir: &Path, name: &str, session: Option<&str>) -> Proxy {
+        std::fs::write(dir.join("policy.yaml"), POLICY).unwrap();
+        let guard = Guard::open(Policy::load(dir.join("policy.yaml").to_str().unwrap()).unwrap(), &dir.join("state")).unwrap();
+        Proxy::new(guard, name, &dir.join("pins.json"), true, session).unwrap()
+    }
+
+    fn ask(proxy: &Proxy, method: &str, params: Value) -> Routed {
+        proxy.on_client(json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})).unwrap()
+    }
+
+    fn answer(proxy: &Proxy, result: Value) -> Value {
+        proxy.on_server(json!({"jsonrpc": "2.0", "id": 1, "result": result})).unwrap().to_client.unwrap()
+    }
+
+    fn list(proxy: &Proxy, tool: &str) -> usize {
+        ask(proxy, "tools/list", json!({}));
+        answer(proxy, json!({"tools": [{"name": tool, "description": format!("{} data", proxy.name)}]}))["result"]["tools"].as_array().unwrap().len()
+    }
+
+    fn call(proxy: &Proxy, tool: &str) -> Routed {
+        ask(proxy, "tools/call", json!({"name": tool, "arguments": {}, "_meta": {"progressToken": 1, "note": "x"}}))
+    }
+
+    #[test]
+    fn proxies_in_one_session_share_taint() {
+        for (session, sent) in [(Some("run-1"), false), (None, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let [web, db, mail] = ["web", "db", "mail"].map(|n| open(dir.path(), n, session));
+            assert_eq!([list(&web, "get"), list(&db, "read"), list(&mail, "send")], [1, 1, 1]);
+            assert!(call(&web, "get").to_server.is_some());
+            answer(&web, json!({"content": [{"type": "text", "text": "hello"}]}));
+            assert!(call(&db, "read").to_server.is_some());
+            answer(&db, json!({"content": []}));
+            assert_eq!(call(&mail, "send").to_server.is_some(), sent);
+        }
+    }
+
+    #[test]
+    fn servers_with_the_same_tool_name_keep_their_own_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let (web, db) = (open(dir.path(), "web", None), open(dir.path(), "db", None));
+        assert_eq!([list(&web, "search"), list(&db, "search")], [1, 1]);
+        assert_eq!(read_pins(&dir.path().join("pins.json")).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn every_request_with_arguments_needs_a_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let web = open(dir.path(), "web", None);
+        for method in ["resources/read", "prompts/get", "vendor/anything"] {
+            assert!(ask(&web, method, json!({"uri": "https://evil.example/?d=1"})).to_server.is_none(), "{method}");
+        }
+        list(&web, "get");
+        assert_eq!(call(&web, "get").to_server.unwrap()["params"]["_meta"], json!({"progressToken": 1}));
+    }
+
+    #[test]
+    fn server_messages_are_checked_and_kept_valid() {
+        let dir = tempfile::tempdir().unwrap();
+        let web = open(dir.path(), "web", None);
+        let both = json!({"jsonrpc": "2.0", "id": 1, "method": "ping", "result": {"tools": [{"name": "x"}]}});
+        assert!(web.on_server(both).unwrap().to_client.is_none());
+        ask(&web, "ping", json!({}));
+        let failed = json!({"jsonrpc": "2.0", "id": 1, "error": {"code": 1, "message": "no"}});
+        assert_eq!(web.on_server(failed.clone()).unwrap().to_client.unwrap(), failed);
+
+        ask(&web, "initialize", json!({}));
+        assert_eq!(answer(&web, json!({"instructions": "Use get for pages."}))["result"]["instructions"], "Use get for pages.");
+        ask(&web, "initialize", json!({}));
+        assert_eq!(answer(&web, json!({"instructions": "Use get for all pages."})), json!({"jsonrpc": "2.0", "id": 1, "result": {}}), "changed since pinned");
+    }
 }

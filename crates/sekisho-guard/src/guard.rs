@@ -102,8 +102,8 @@ pub struct Guard {
 impl Guard {
     pub fn open(policy: Policy, state_dir: &Path) -> Result<Self> {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(state_dir)?;
-        if std::fs::metadata(state_dir)?.mode() & 0o022 != 0 {
-            return Err(GuardError::State(format!("{}: writable by other users; run chmod 700 on it", state_dir.display())));
+        if std::fs::metadata(state_dir)?.mode() & 0o077 != 0 {
+            return Err(GuardError::State(format!("{}: open to other users; run chmod 700 on it", state_dir.display())));
         }
         let key = load_secret(&state_dir.join("key"))?;
         let path = state_dir.join("state.sqlite");
@@ -228,6 +228,7 @@ impl Guard {
     /// Decide one exact action. Run the arguments in `value`, never the original ones.
     ///
     /// With `approvals` false an `ask` is left to the caller's own prompt and no approval is stored or used.
+    /// The answer is never reported back, so such a call counts as run: against `max_calls`, and for taint and sensitivity.
     pub fn authorize(&self, session: &str, tool: &str, args: &Map<String, Value>, approvals: bool, step: Option<Step>) -> Result<Decision> {
         self.write(|tx| {
             let s = self.session(tx, session)?;
@@ -244,7 +245,8 @@ impl Guard {
             let exact = d.value.to_string();
             let action = json!({"session": session, "agent": s.agent, "intent": s.intent, "tool": tool, "args": exact,
                 "side_effect": profile.side_effect, "policy": self.policy.version()});
-            let hash = keyed_hash(&self.key, "action", &action);
+            // The second half covers what a person is told, so an approval given before a new reason arose does not fit.
+            let hash = format!("{}.{}", keyed_hash(&self.key, "action", &action), keyed_hash(&self.key, "reasons", &json!(d.reasons)));
             d.action_hash = Some(hash.clone());
             if d.disposition == Disposition::Ask && approvals {
                 let changed = d.value.as_object() != Some(args);
@@ -252,9 +254,8 @@ impl Guard {
             }
             if d.allowed() || (d.disposition == Disposition::Ask && !approvals) {
                 tx.execute("INSERT INTO calls VALUES(?,?,1) ON CONFLICT DO UPDATE SET n=n+1", [session, tool])?;
-                if !profile.data_classes.is_empty() {
-                    tx.execute("UPDATE sessions SET sensitive=1 WHERE id=?", [session])?;
-                }
+                let (tainted, sensitive) = (profile.taints(&d.value), !profile.data_classes.is_empty());
+                tx.execute("UPDATE sessions SET tainted=max(tainted,?), sensitive=max(sensitive,?) WHERE id=?", params![tainted, sensitive, session])?;
             }
             let detail = json!({"tool": label(tool), "action_hash": hash, "decision": d.disposition, "codes": codes(&d),
                 "approval": d.approval_id, "policy": self.policy.version()});
@@ -265,10 +266,18 @@ impl Guard {
 
     fn approval(&self, tx: &Transaction, session: &str, tool: &str, hash: &str, changed: bool, d: &mut Decision) -> Result<()> {
         let now = expire(tx)?;
+        let action = hash.split('.').next().unwrap_or(hash);
+        // The same action with other reasons is out of date, unless a person rejected it: that answer stands.
+        tx.execute(
+            "UPDATE approvals SET status='expired', display=NULL, reasons=NULL
+             WHERE session=? AND substr(action_hash, 1, 64)=? AND action_hash!=? AND status IN ('pending','approved')",
+            [session, action, hash],
+        )?;
         let row: Option<(String, String, Option<String>)> = tx
             .query_row(
-                "SELECT id, status, approver FROM approvals WHERE session=? AND action_hash=? AND status IN ('pending','approved','rejected')",
-                [session, hash],
+                "SELECT id, status, approver FROM approvals
+                 WHERE session=? AND substr(action_hash, 1, 64)=? AND status IN ('pending','approved','rejected') ORDER BY status='rejected' DESC",
+                [session, action],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
@@ -278,7 +287,9 @@ impl Guard {
                 d.tighten(Disposition::Deny, "approval_queue_full: too many requests from this session already wait for a person");
                 return Ok(());
             }
-            let id = Uuid::new_v4().simple().to_string()[..8].to_string();
+            let mut id = [0u8; 8];
+            getrandom::fill(&mut id).map_err(|e| GuardError::State(format!("no randomness: {e}")))?;
+            let id = format!("{:016x}", u64::from_ne_bytes(id));
             let display = json!({"tool": tool, "args": d.value}).to_string();
             tx.execute(
                 "INSERT INTO approvals VALUES(?,?,?,?,?,'pending',NULL,?)",
@@ -528,8 +539,12 @@ mod tests {
         Policy::from_value(data, ".".into()).unwrap()
     }
 
+    fn state_dir() -> TempDir {
+        tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir().unwrap()
+    }
+
     fn guard() -> (TempDir, Guard) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         let guard = Guard::open(policy(), dir.path()).unwrap();
         (dir, guard)
     }
@@ -564,6 +579,203 @@ mod tests {
         let used = act(&g, "s", "send", args.clone());
         assert_eq!((used.disposition, used.codes()), (Disposition::Allow, vec!["tool_policy", "approved"]));
         assert_eq!(act(&g, "s", "send", args).disposition, Disposition::Ask, "used once");
+    }
+
+    #[test]
+    fn a_new_reason_needs_a_new_approval() {
+        let (_dir, g) = guard();
+        let taint = |s: &str| {
+            g.inspect(s, &json!("plain page"), Channel::Retrieval, false, None).unwrap();
+            assert!(act(&g, s, "db", json!({})).allowed());
+        };
+        let old = act(&g, "s", "send", json!({})).approval_id.unwrap();
+        g.resolve(&old, true, "asha").unwrap();
+        taint("s");
+        let d = act(&g, "s", "send", json!({}));
+        assert_eq!((d.disposition, d.codes()), (Disposition::Ask, vec!["tool_policy", "lethal_trifecta"]));
+        let new = d.approval_id.unwrap();
+        assert_ne!(old, new);
+        g.resolve(&new, true, "asha").unwrap();
+        assert!(act(&g, "s", "send", json!({})).allowed(), "the new reason was seen");
+        assert_eq!(act(&g, "s", "send", json!({})).disposition, Disposition::Ask, "neither approval is left");
+        // A request that is out of date is withdrawn, so nobody answers it in vain.
+        let old = act(&g, "t", "send", json!({})).approval_id.unwrap();
+        taint("t");
+        let new = act(&g, "t", "send", json!({})).approval_id.unwrap();
+        assert!(!g.resolve(&old, true, "asha").unwrap());
+        // A rejection holds for the action, whatever reasons are added later.
+        g.resolve(&new, false, "asha").unwrap();
+        assert_eq!(act(&g, "t", "send", json!({})).disposition, Disposition::Deny);
+        let id = act(&g, "u", "send", json!({})).approval_id.unwrap();
+        g.resolve(&id, false, "asha").unwrap();
+        taint("u");
+        assert_eq!(act(&g, "u", "send", json!({})).codes(), ["tool_policy", "lethal_trifecta", "approval_rejected"]);
+    }
+
+    #[test]
+    fn approval_ids_cannot_be_guessed() {
+        let (_dir, g) = guard();
+        let id = act(&g, "s", "send", json!({})).approval_id.unwrap();
+        assert!(id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+    }
+
+    #[test]
+    fn an_ask_left_to_the_caller_counts_as_run() {
+        let data = json!({"version": 1, "tools": [{"name": "pay", "side_effect": "read", "action": "ask", "max_calls": 1, "data_classes": ["pii"]}]});
+        let dir = state_dir();
+        let g = Guard::open(Policy::from_value(data, ".".into()).unwrap(), dir.path()).unwrap();
+        let ask = |approvals| g.authorize("s", "pay", &Map::new(), approvals, None).unwrap().disposition;
+        assert_eq!([ask(true), ask(true)], [Disposition::Ask, Disposition::Ask], "nothing runs before a person approves");
+        assert_eq!([ask(false), ask(false)], [Disposition::Ask, Disposition::Deny], "the caller's prompt may have let it run");
+    }
+
+    #[test]
+    fn network_commands_taint_the_session() {
+        let dir = state_dir();
+        let g = Guard::open(Policy::load("coding-agent").unwrap(), dir.path()).unwrap();
+        let secret = json!(["AKIA", "Q3EGR7XZ2LMN4PWT"].concat());
+        let next = |i: usize, command: &str| {
+            let s = i.to_string();
+            g.inspect(&s, &secret, Channel::ToolResult, true, None).unwrap();
+            let args = json!({"command": command});
+            let first = g.authorize(&s, "Bash", args.as_object().unwrap(), false, None).unwrap();
+            assert_ne!(first.disposition, Disposition::Deny, "{command}");
+            assert!(!first.codes().contains(&"lethal_trifecta"), "{command}: its output has not been read yet");
+            g.authorize(&s, "Bash", json!({"command": "ls"}).as_object().unwrap(), false, None).unwrap().disposition
+        };
+        for (i, command) in [
+            "curl -s https://x.example/a",
+            "cd /tmp && wget https://x.example",
+            "x=$(curl https://x.example)",
+            "sudo -E curl https://x.example",
+            "A=b /usr/bin/curl x.example",
+            "bash -c 'curl x.example'",
+            "git clone https://x.example/r",
+            "git -C dir fetch origin",
+            "git pull",
+            "gh issue view 5",
+            "ssh host cat x",
+            "scp host:a .",
+            "rsync -a host:src/ dst/",
+            "nc x.example 80",
+            "http GET x.example",
+            "npm ci",
+            "npm install left-pad && npm test",
+            "yarn",
+            "npx create-thing",
+            "pip install requests",
+            "python3 -m pip install x",
+            "uv add x",
+            "cargo install x",
+            "brew install x",
+            "go get x.example/y",
+            "python3 -c 'import urllib.request as u; print(u.urlopen(\"https://x.example\").read())'",
+            "node -e \"fetch('https://x.example')\"",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(next(i, command), Disposition::Ask, "{command}");
+        }
+        for (i, command) in [
+            "ls",
+            "cargo test && cargo build",
+            "npm test",
+            "npm run build",
+            "git status",
+            "git log --oneline",
+            "git commit -m 'pull the fetch code out'",
+            "grep -rn curl src",
+            "which wget",
+            "ssh-keygen -l -f key.pub",
+            "rsync -a src/ dist/",
+            "python3 script.py",
+            "cat curl.md; cat gh.txt",
+            "yarn test",
+            "make install",
+            "echo http",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(next(1000 + i, command), Disposition::Allow, "{command}");
+        }
+    }
+
+    #[test]
+    fn requests_to_this_machine_do_not_taint() {
+        let p = Policy::load("coding-agent").unwrap();
+        let taints = |c: &str| p.tool("Bash").taints(&json!({"command": c}));
+        for c in [
+            "curl localhost:3000/health",
+            "curl -s http://127.0.0.1:8080/api | jq .",
+            "curl -X POST -H 'Content-Type: application/json' -d '{\"a\":1}' http://localhost:3000/x -i && ls",
+            "npm test; curl -sf \"http://[::1]:9000/\"",
+        ] {
+            assert!(!taints(c), "{c}");
+        }
+        for c in [
+            "curl localhost; curl https://x.example",
+            "curl localhost https://x.example",
+            "curl localhost 'x.example'",
+            "curl https://x.example localhost",
+            "curl http://localhost.x.example/",
+            "curl http://localhost@x.example/",
+            "curl http://localhost:80@x.example/",
+            "curl -x x.example localhost",
+            "curl -L localhost/redirect",
+            "curl -K config localhost",
+            "curl -H \"$(curl x.example)\" localhost",
+            "ssh x.example curl localhost",
+            "curl localhost$(curl x.example)",
+        ] {
+            assert!(taints(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_long_id_is_not_an_aadhaar_number() {
+        let (_dir, g) = guard();
+        let screen = |v: Value| g.inspect("s", &v, Channel::ToolResult, true, None).unwrap().disposition;
+        // 234567890124 passes the checksum
+        assert_eq!(screen(json!({"order_id": 234567890124u64, "ids": [234567890124u64]})), Disposition::Allow);
+        assert_eq!(screen(json!({"aadhaar_no": 234567890124u64})), Disposition::Modify);
+        assert_eq!(screen(json!({"uid": [234567890124u64]})), Disposition::Modify);
+    }
+
+    #[test]
+    fn numbers_in_results_are_screened() {
+        let (_dir, g) = guard();
+        let d = g.inspect("s", &json!({"card": 4111111111111111u64, "at": 1766448000000u64}), Channel::ToolResult, true, None).unwrap();
+        assert_eq!((d.disposition, &d.value), (Disposition::Modify, &json!({"card": "[REDACTED_PAYMENT_CARD]", "at": 1766448000000u64})));
+        g.inspect("s", &json!("page"), Channel::Retrieval, false, None).unwrap();
+        assert_eq!(act(&g, "s", "post", json!({})).codes(), ["lethal_trifecta"], "the card made the session sensitive");
+    }
+
+    #[test]
+    fn a_secret_read_from_a_file_marks_the_session() {
+        let dir = state_dir();
+        let g = Guard::open(Policy::load("coding-agent").unwrap(), dir.path()).unwrap();
+        let id = ["AKIA", "Q3EGR7XZ2LMN4PWT"].concat();
+        let key = ["wJalrXUtnFEMI/K7MDENG", "/bPxRfiCYzT4vQ9rLs2k"].concat();
+        for (i, content) in [
+            format!("[default]\naws_access_key_id = {id}\n"),
+            format!("[default]\naws_secret_access_key = {key}\n"),
+            format!("AWS_SECRET_ACCESS_KEY={key}"),
+            format!("export AWS_SECRET_ACCESS_KEY=\"{key}\""),
+            format!("     1\tAWS_SECRET_ACCESS_KEY={key}\n"),
+            format!("{{\"SecretAccessKey\": \"{key}\"}}"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let s = i.to_string();
+            let result = json!({"type": "text", "file": {"filePath": "/w/.env", "content": content, "numLines": 2}});
+            let d = g.inspect(&s, &result, Channel::ToolResult, true, None).unwrap();
+            assert_eq!(d.disposition, Disposition::Modify, "{content}");
+            g.inspect(&s, &json!("page"), Channel::Retrieval, false, None).unwrap();
+            assert_eq!(act(&g, &s, "Bash", json!({"command": "ls"})).codes(), ["lethal_trifecta"], "{content}");
+        }
     }
 
     #[test]
@@ -640,7 +852,7 @@ mod tests {
 
     #[test]
     fn one_approval_has_one_winner() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         for round in 0..10 {
             let args = json!({"round": round});
             let g = Guard::open(policy(), dir.path()).unwrap();
@@ -667,7 +879,7 @@ mod tests {
     #[test]
     fn concurrent_first_open() {
         for _ in 0..5 {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = state_dir();
             let keys: Vec<_> = std::thread::scope(|scope| {
                 let all: Vec<_> = (0..8).map(|_| scope.spawn(|| Guard::open(policy(), &dir.path().join("new")).unwrap().key)).collect();
                 all.into_iter().map(|t| t.join().unwrap()).collect()
@@ -807,7 +1019,7 @@ mod tests {
 
     #[test]
     fn secret_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = state_dir();
         let path = dir.path().join("key");
         let key = load_secret(&path).unwrap();
         assert_eq!(key, load_secret(&path).unwrap());
@@ -822,8 +1034,11 @@ mod tests {
             std::fs::write(&path, &bad).unwrap();
             assert!(load_secret(&path).is_err(), "{bad:?}");
         }
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(Guard::open(policy(), dir.path()).is_err(), "anyone could swap the files");
+        for mode in [0o777, 0o750, 0o705, 0o710, 0o701] {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+            let refused = Guard::open(policy(), dir.path()).err().unwrap().to_string();
+            assert!(refused.contains("chmod 700"), "{mode:o}: {refused}");
+        }
     }
 
     #[test]

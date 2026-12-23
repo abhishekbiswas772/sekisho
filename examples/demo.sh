@@ -4,6 +4,7 @@ set -u
 N=${SEKISHO:-sekisho}
 command -v "$N" >/dev/null || { echo "build first: cargo install --path crates/sekisho" >&2; exit 1; }
 N=$(command -v "$N")
+case $N in /*) ;; *) N=$PWD/$N ;; esac # the tour changes directory
 D=$(mktemp -d) && trap 'rm -rf "$D"' EXIT && cd "$D" || exit 1
 step() { printf '\n== %s\n' "$1"; }
 

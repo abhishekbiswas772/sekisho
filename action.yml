@@ -1,8 +1,13 @@
 name: Sekisho scan
-description: Scan Python that uses model output, agent skills and MCP configs. Fully offline after the build.
+author: abhishekbiswas772
+description: Scan agent skills, MCP configs and Python LLM code for prompt injection and supply-chain risks. Runs offline after the build.
+branding: {icon: shield, color: red}
 inputs:
   path: {description: Directory to scan, default: "."}
-  fail-on: {description: "medium, high or critical", default: high}
+  fail-on: {description: "Lowest severity that fails: medium, high or critical", default: high}
+  require-lock: {description: "Fail when the project has agent skills but no sekisho.lock.json", default: "true"}
+outputs:
+  sarif: {description: Path of the SARIF report, value: "${{ steps.scan.outputs.sarif }}"}
 runs:
   using: composite
   steps:
@@ -12,12 +17,19 @@ runs:
         rustup toolchain install stable --profile minimal --no-self-update
         cargo +stable install --locked --path "$GITHUB_ACTION_PATH/crates/sekisho"
     - name: Scan
+      id: scan
       shell: bash
       env:
         SCAN_PATH: ${{ inputs.path }}
         FAIL_ON: ${{ inputs.fail-on }}
+        REQUIRE_LOCK: ${{ inputs.require-lock }}
       run: |
+        # Outside the checkout, so a pull request cannot put a link in its place.
+        sarif="$(mktemp -d "$RUNNER_TEMP/sekisho.XXXXXX")/sekisho.sarif"
+        echo "sarif=$sarif" >> "$GITHUB_OUTPUT"
+        set -- "$SCAN_PATH" --no-skip --no-report --fail-on "$FAIL_ON"
+        if [ "$REQUIRE_LOCK" != false ]; then set -- "$@" --require-lock; fi
         status=0
-        sekisho scan all "$SCAN_PATH" --fail-on "$FAIL_ON" --format sarif --output sekisho.sarif || status=$?
-        sekisho scan all "$SCAN_PATH" --fail-on "$FAIL_ON" || true # readable copy for the job log
+        sekisho scan all "$@" --format sarif --output "$sarif" || status=$?
+        sekisho scan all "$@" || true # readable copy for the job log
         exit "$status"

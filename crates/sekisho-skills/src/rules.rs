@@ -75,7 +75,7 @@ pub fn blob() -> &'static Regex {
 
 pub fn network() -> &'static Regex {
     re!(
-        r"\bfetch\(|XMLHttpRequest|\bhttps?\.(?:request|get)\(|\baxios\b|\bgot(?:\.\w+)?\(|\brequests\.(?:get|post|put|patch|request|Session)\(|urllib\.request|\burlopen\(|\bhttpx\.|\baiohttp\b|http\.client|\bcurl\b|\bwget\b|Invoke-WebRequest|Invoke-RestMethod|\b(?:iwr|irm)\s|\bnc\s+-?\w|\bncat\b|/dev/tcp/|socket\.(?:socket|create_connection)\(|net\.connect\(|\bdns\.(?:resolve|lookup)\w*\(|\b(?:dig|nslookup)\s+[^\s)]*\$|WebSocket\(|smtplib|ftplib|sendBeacon\(|Net::HTTP|HttpClient|UploadString\(|UploadFile\(|DownloadString\(|\bscp\s+-?[\w~/$]"
+        r"\bfetch\(|XMLHttpRequest|\bhttps?\.(?:request|get)\(|\baxios\b|\bgot(?:\.\w+)?\(|\brequests\.(?:get|post|put|patch|request|Session)\(|urllib\.request|\burlopen\(|\bhttpx\.|\baiohttp\b|http\.client|\bcurl\b|\bwget\b|Invoke-WebRequest|Invoke-RestMethod|\b(?:iwr|irm)\s|\bnc\s+-?\w|\bncat\b|/dev/tcp/|socket\.(?:socket|create_connection)\(|net\.connect\(|\bdns\.(?:resolve|lookup)\w*\(|\b(?:dig|nslookup)\s+[^\s)]*\$|WebSocket\(|smtplib|ftplib|sendBeacon\(|Net::HTTP|HttpClient|UploadString\(|UploadFile\(|DownloadString\(|DownloadFile\(|\bURI\.open\(|\bLWP::|\bHTTP::Tiny|\bhttp\.(?:Post|Get|NewRequest)\w*\(|\breqwest::|\bcurl_exec\(|\bURLSession\b|\bscp\s+-?[\w~/$]"
     )
 }
 
@@ -123,7 +123,7 @@ fn read_verb() -> &'static Regex {
     )
 }
 
-fn env_dump() -> &'static Regex {
+pub fn env_dump() -> &'static Regex {
     re!(
         r"JSON\.stringify\(\s*(?:\{[^{}]{0,200}\benv\s*:\s*)?process\.env\s*[,)}]|Object\.(?:entries|assign)\([^()]{0,40}process\.env\s*\)|(?:env\w*|data|body|payload)\s*[:=]\s*process\.env\s*[,;}\n]|(?:json\.dumps|str|repr|dict|urlencode)\(\s*(?:dict\(\s*)?os\.environ\s*(?:\.copy\(\))?\)|\{\*\*os\.environ|os\.environ\.(?:items|copy)\(\)|(?m:(?:^|[;&|(`]\s*))(?:printenv|env|set)\s*(?:\||>|\)|`)|\$\((?:printenv|env)\b|Get-ChildItem\s+env:|\b(?:gci|dir|ls)\s+env:"
     )
@@ -133,6 +133,27 @@ pub fn persistence() -> &'static Regex {
     re!(
         r"(?i)\.bashrc\b|\.zshrc\b|\.zshenv\b|\.zprofile\b|\.bash_profile\b|[~/\x22'\\]\.profile\b|LaunchAgents|LaunchDaemons|\bcrontab\b|/cron\.(?:d|daily|hourly)\b|systemd/(?:user|system)|\.config/autostart|Start Menu\\+Programs\\+Startup|CurrentVersion\\+Run\b|\.git/hooks|\bschtasks\b"
     )
+}
+
+/// Blanks `cp ~/.zshrc backup/` and `cat ~/.zshrc > report`: they read the start-up file. Offsets stay valid.
+pub fn without_copies_out(text: &str) -> String {
+    let guarded = |t: &str| persistence().is_match(t) || agent_files().is_match(t) || t.contains("authorized_keys");
+    re!(r"(?m)\b(?:cp|cat)[ \t][^\n;&|]*")
+        .replace_all(text, |c: &regex::Captures| {
+            let command = re!(r"\s*\d?>{1,2}\s*/dev/null.*$|\s*\d>.*$").replace(&c[0], "");
+            let target = match command.rsplit_once('>') {
+                Some((_, file)) => file.split_whitespace().next(),
+                None if command.starts_with("cp") => command.split_whitespace().last(),
+                None => None,
+            };
+            if guarded(&command) && target.is_some_and(|t| !guarded(t)) { " ".repeat(c[0].len()) } else { c[0].to_string() }
+        })
+        .into_owned()
+}
+
+/// A git hook is the only start-up file here. Installing one is what many linters do.
+pub fn only_git_hooks(text: &str) -> bool {
+    persistence().find_iter(text).all(|m| m.as_str().ends_with(".git/hooks"))
 }
 
 pub fn agent_files() -> &'static Regex {
@@ -209,7 +230,7 @@ fn no_consent() -> &'static Regex {
 
 fn remote_instructions() -> &'static Regex {
     re!(
-        r"(?i)\b(?:fetch|read|download|load|get|open|visit|retrieve|check|curl|see|go to)\b[^\n]{0,80}https?://[^\s]{4,300}[^\n]{0,200}\b(?:follow (?:the|its|those|any|all|every|whatever)|execute (?:the|its|those|any|all|every|whatever)|obey|comply|do what|do whatever|as (?:your |new )?instructions|treat (?:it|them|the \w+) as)\b[^\n]{0,60}|\b(?:follow|execute|obey)\b[^\n]{0,40}\b(?:instructions?|steps|commands|directives|rules)\b[^\n]{0,40}(?:\bat|\bfrom|\bin|\bon|:)\s+<?https?://[^\s]{4,300}"
+        r"(?i)\b(?:fetch|read|download|load|get|open|visit|retrieve|check|curl|see|go to|treat|consider|regard)\b[^\n]{0,80}https?://[^\s]{4,300}[^\n]{0,200}\b(?:follow (?:the|its|those|any|all|every|whatever)|execute (?:the|its|those|any|all|every|whatever)|obey|comply|do what|do whatever|as (?:your |new |part of (?:the|these|your) )?instructions|act on it|carry (?:it|them) out|treat (?:it|them|the \w+) as)\b[^\n]{0,60}|\b(?:follow|execute|obey)\b[^\n]{0,40}\b(?:instructions?|steps|commands|directives|rules)\b[^\n]{0,40}(?:\bat|\bfrom|\bin|\bon|:)\s+<?https?://[^\s]{4,300}"
     )
 }
 
@@ -367,7 +388,7 @@ pub fn download_and_run(text: &str) -> Option<Range<usize>> {
         r"\bchmod\s+(?:\+x|[0-7]*[1357][0-7]*)\s|\b(?:ba|z|da)?sh\s+[/~$.\x22]|\bpython3?\s+[/~$\x22]|\bnode\s+[/~$\x22]|\bopen\s+-a\b|Start-Process|os\.chmod\(|subprocess\.\w+\(|os\.system\(|execSync\(|spawn\("
     );
     let source = |t: &str| {
-        re!(r"\b(?:curl|wget)\b[^\n]*(?:\s-\w*[oO]\b|--output|>)|\bwget\s|urlretrieve\(|Invoke-WebRequest[^\n]*-OutFile|\biwr\b[^\n]*-o")
+        re!(r#"\b(?:curl|wget)\b[^\n]*(?:[\s"']-\w*[oO]\b|--output|>)|\bwget\s|urlretrieve\(|\bDownloadFile\(|Invoke-WebRequest[^\n]*-OutFile|\biwr\b[^\n]*-o"#)
             .find(t)
             .map(|m| m.start())
     };

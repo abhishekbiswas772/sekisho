@@ -106,8 +106,16 @@ impl Guard {
             return Err(error);
         }
         let checked = to_py(py, &d.value)?;
-        let result = from_py(&r#fn.call((), Some(checked.cast::<PyDict>()?))?)?;
         let trusted = matches!(self.inner.policy().tool(tool).output, Output::Internal);
+        let result = match r#fn.call((), Some(checked.cast::<PyDict>()?)) {
+            Ok(result) => from_py(&result)?,
+            Err(error) => {
+                // The caller gets the exception unchanged, but its text still counts as seen.
+                let text = Value::from(error.to_string());
+                py.detach(|| self.inner.inspect(session, &text, Channel::ToolResult, trusted, None)).map_err(bad)?;
+                return Err(error);
+            }
+        };
         let screened = py.detach(|| self.inner.inspect(session, &result, Channel::ToolResult, trusted, None)).map_err(bad)?;
         to_py(py, &screened.value)
     }

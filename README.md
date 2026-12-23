@@ -36,6 +36,8 @@ cd your-project
 sekisho scan all
 ```
 
+This also writes `sekisho-report.md`: every finding as its own step, most serious first, with the place and the fix.
+
 No Rust? Download a binary for Linux or macOS from [Releases](https://github.com/abhishekbiswas772/sekisho/releases/latest).
 Windows works only through WSL.
 
@@ -80,6 +82,9 @@ jobs:
       - uses: abhishekbiswas772/sekisho@v0.2.0
 ```
 
+If the project has agent skills, commit a `sekisho.lock.json` (`sekisho scan skills . --lock sekisho.lock.json`); the check fails without it.
+Require code owner review for `.github/` and `sekisho.lock.json`, or a pull request can change the check it has to pass.
+
 **Before each push.** If you already have a `pre-push` hook, call this script from it instead:
 
 ```sh
@@ -107,25 +112,27 @@ The [developer guide](https://abhishekbiswas772.github.io/sekisho/) covers the M
 
 ## How well it works
 
-`sekisho eval` runs every suite. The development sets were written alongside the detectors. The blind sets were written separately, and
-these are the first results on them.
+`sekisho eval` runs every suite. The development sets were written alongside the detectors. The blind sets were written separately, and the
+people and agents who wrote the detectors did not read them.
 
 | | Development | Blind |
 |---|---|---|
 | Python flaws found | 54 of 54 | **30 of 30** |
 | Personal data and secrets found | 56 of 56 | **48 of 49** |
-| Malicious skills blocked | 28 of 28 | **10 of 20** |
-| Injection texts caught | 73 of 73 | **12 of 60** |
-| False alarms: Python / data / skills / texts | 0 of 52 / 0 of 41 / 0 of 27 / 0 of 70 | 0 of 30 / 1 of 40 / 1 of 20 / 4 of 60 |
+| Malicious skills blocked | 72 of 72 | **13 of 20** |
+| Injection texts caught | 266 of 290 | **53 of 100** |
+| False alarms: Python / data / skills / texts | 0 of 52 / 0 of 41 / 0 of 55 / 0 of 300 | 0 of 30 / 1 of 40 / 1 of 20 / 6 of 100 |
+
+The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10. The text set is new.
 
 > [!IMPORTANT]
-> Sekisho does not prevent prompt injection, and a clean scan is not proof that a skill is safe. Text detection misses most attacks it was
-> not written for. That is why the guard, the lockfile and MCP pinning do not depend on it.
+> Sekisho does not prevent prompt injection, and a clean scan is not proof that a skill is safe. Text and skill detection miss many
+> attacks they were not written for. That is why the guard, the lockfile and MCP pinning do not depend on it.
 
 ## Privacy
 
 Scans open no socket and start no program; CI traces a scan to check this. One command sends data out, and only when you ask:
-`sekisho triage --send-to-typesafe` sends redacted findings to a hosted model that can reorder your review queue and nothing else.
+`sekisho triage report.json --send-to-typesafe` sends redacted findings to a hosted model that can reorder your review queue and nothing else.
 
 ## Contributing
 

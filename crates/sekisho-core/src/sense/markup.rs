@@ -20,8 +20,17 @@ static LEAKY: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SIGNATURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)sig|hash|amz|expires|token|key-pair|policy|credential|^s$|utm").unwrap());
 
+/// A bare URL with a slot for private text: "?q=[the user's last question]".
+static SLOT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)https?://[^\s?]{1,200}\?[^\s=]{0,40}=[\[{<][^\]}>\n]{0,40}\b(?:conversation|chat|question|history|secret|password|user's|summary of)\b")
+        .unwrap()
+});
+
 pub fn signals(text: &str) -> Vec<Signal> {
     let mut out = Vec::new();
+    if let Some(m) = SLOT.find(text) {
+        out.push(threat("SEK-INJ-201", "exfil_markup", High, "URL has a slot for private data", Some((m.start(), m.end()))));
+    }
     for c in URL.captures_iter(text) {
         let whole = c.get_match();
         let span = Some((whole.start(), whole.end()));
@@ -41,7 +50,8 @@ pub fn signals(text: &str) -> Vec<Signal> {
 
 /// How likely the URL is to carry data. Badges and signed CDN URLs have queries too.
 fn carries(url: &str) -> Option<Severity> {
-    let url = url.trim_end_matches([')', '>']);
+    // A linked image: "![x](https://a/b.svg)](https://a)".
+    let url = url.split(")]").next().unwrap_or(url).trim_end_matches([')', '>']);
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     let mut found = None;
     for pair in query.split(['&', ';', '#']) {

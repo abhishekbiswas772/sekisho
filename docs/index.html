@@ -49,10 +49,12 @@ sekisho scan all</code></pre>
 
 <section id="scan"><h2>Scan before you trust</h2>
 <pre><code>sekisho scan all                     # everything in the current project</code></pre>
-<p>This finds Python, skills and MCP configs by itself. If the project has a <code>sekisho.lock.json</code>, it also checks the skills against it. To scan one kind only:</p>
+<p>This finds Python, skills and MCP configs by itself. It also writes <code>sekisho-report.md</code> to the current folder, with each finding as its own step in the order to fix them; <code>--no-report</code> turns that off. The report quotes your files, so do not publish it. If the project has a <code>sekisho.lock.json</code>, it also checks the skills against it. To scan one kind only:</p>
 <pre><code>sekisho scan skills .claude/skills   # agent skill packages
 sekisho scan p2x src                 # Python where model output reaches a shell, SQL, files...
 sekisho scan mcp .mcp.json           # MCP client configuration</code></pre>
+<p>For gates, add <code>--no-skip</code> to read virtual environments and build folders too, and <code>--require-lock</code> to fail when a project has skills but no lockfile. The hook and the GitHub Action use both.</p>
+<p>To accept one Python finding, put <code># sekisho: ignore[SEK-P2X-CMD-001] owner=ana until=2027-05-01</code> on its line. It stays in the report as low, and the date can be at most 180 days ahead.</p>
 <p>Useful options: <code>--format json|sarif</code>, <code>--output FILE</code>, <code>--fail-on medium|high|critical</code> (default <code>high</code>) and <code>--verbose</code>.</p>
 <h3>Lock the skills you reviewed</h3>
 <pre><code>sekisho scan skills .claude/skills --lock sekisho.lock.json
@@ -91,14 +93,15 @@ chmod +x .git/hooks/pre-push</code></pre>
 <section id="runtime"><h2>Guard the running agent</h2>
 <h3>Claude Code</h3>
 <pre><code>sekisho hook --print-settings</code></pre>
-<p>Merge the printed block into <code>.claude/settings.json</code>. It checks prompts, tool calls and tool results. Risky calls ask you or are denied, and poisoned results are withheld. If the hook fails, the step is blocked.</p>
+<p>Merge the printed block into <code>.claude/settings.json</code>. It checks prompts, tool calls and tool results. Risky calls ask you or are denied, and poisoned results are withheld. If the hook fails, the step is blocked. It needs Claude Code 2.1.295 or later. Claude Code lets a hook add to a prompt or an error, but not rewrite it, so hidden characters there only raise a warning.</p>
 <h3>MCP servers</h3>
 <p>Put the proxy in front of a stdio server. Run it once with <code>--pin</code> to record the tool definitions; after that, a changed definition is refused.</p>
 <pre><code>sekisho proxy --name files --policy policy.yaml --pin -- your-mcp-server --its-args</code></pre>
+<p>Each proxy has its own session. To make untrusted data from one server restrict the others, give all proxies of one agent run the same new ID with <code>--session ID</code>. Reading resources and prompts also needs a policy decision, as <code>mcp.files.resources/read</code> and <code>mcp.files.prompts/get</code>.</p>
 <p>The policy sees its tools as <code>mcp.files.&lt;tool&gt;</code>. The server gets only the environment variables you pass with <code>--env NAME</code>.</p>
 <h3>Any other agent</h3>
 <pre><code>sekisho guard --policy policy.yaml --port 8787</code></pre>
-<p>This starts an OWASP ACS v0.1.0 Guardian on loopback. It prints the path of its signing secret.</p>
+<p>This starts an OWASP ACS v0.1.0 Guardian on loopback. It prints the path of its signing secret. A subagent start is judged as the tool <code>subagent.start</code>, and skills are denied unless the policy sets <code>skills_lockfile</code>.</p>
 <h3>Approvals and audit</h3>
 <pre><code>sekisho approvals list
 sekisho approvals resolve ID
@@ -152,10 +155,10 @@ sekisho triage report.json --send-to-typesafe   # asks jev-1.16.0</code></pre>
 <p>It passes only if the 95% interval of the gain in average precision over the local order is above zero. A new model version or question needs a new test.</p></section>
 
 <section id="limits"><h2>What it misses</h2>
-<p>These are the first results on test sets written separately from the detectors. The skill and phrase detectors do far worse here than on their development sets, so do not rely on them alone.</p>
+<p>These results come from test sets written separately from the detectors. The skill and text detectors do far worse here than on their development sets, so do not rely on them alone.</p>
 <table><tr><th>Blind test set</th><th>Caught</th><th>False alarms</th></tr>
-<tr><td>Injection phrases</td><td>12 of 60</td><td>4 of 60</td></tr>
-<tr><td>Malicious skills blocked</td><td>10 of 20</td><td>1 of 20</td></tr>
+<tr><td>Injection texts</td><td>53 of 100</td><td>6 of 100</td></tr>
+<tr><td>Malicious skills blocked</td><td>13 of 20</td><td>1 of 20</td></tr>
 <tr><td>Python model-output flaws</td><td>30 of 30</td><td>0 of 30</td></tr>
 <tr><td>Personal data and secrets</td><td>48 of 49</td><td>1 of 40</td></tr></table>
 <ul><li>Sekisho does not prevent prompt injection. The policy limits what a fooled model can do, and it holds without any detector.</li>

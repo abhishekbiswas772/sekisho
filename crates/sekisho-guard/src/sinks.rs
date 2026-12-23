@@ -137,12 +137,14 @@ pub enum OpenMode {
     Create,
 }
 
-/// Open a regular file under `root`, refusing every symlink below it.
+/// Open a regular file under `root`, refusing every symlink below it. `relative` may also be absolute, below the resolved root,
+/// which is the form the policy engine returns for a `path` argument.
 ///
 /// Walks with directory descriptors, so a component cannot be swapped between check and open.
 pub fn open_in_root(root: &Path, relative: &str, mode: OpenMode) -> Result<File, SinkViolation> {
     let mut parts = Vec::new();
-    for component in Path::new(relative).components() {
+    let real = real_path(root).map_err(violation("cannot resolve the workspace"))?;
+    for component in Path::new(relative).strip_prefix(&real).unwrap_or(Path::new(relative)).components() {
         match component {
             Component::Normal(part) if !relative.contains('\0') => parts.push(part),
             _ => return refuse(format!("path must stay inside the workspace: {relative:?}")),
@@ -572,6 +574,13 @@ mod tests {
         let mut text = String::new();
         open_in_root(root, "sub/a", OpenMode::Read).unwrap().read_to_string(&mut text).unwrap();
         assert_eq!(text, "hello");
+        // The policy engine hands out absolute paths below the resolved root.
+        let real = root.canonicalize().unwrap();
+        let absolute = |path: &str| real.join(path).to_str().unwrap().to_string();
+        open_in_root(root, &absolute("sub/a"), OpenMode::Read).unwrap();
+        for bad in ["", "dir/s", "file", "../s", "sub/../../s"] {
+            assert!(open_in_root(root, &absolute(bad), OpenMode::Read).is_err(), "{bad:?}");
+        }
         for bad in
             ["", ".", "..", "../s", "sub/../../s", "/etc/passwd", "dir/s", "file", "dangling", "fifo", "sub", "sub/", "sub/a/", "sub/a/b", "a\0b", "missing"]
         {

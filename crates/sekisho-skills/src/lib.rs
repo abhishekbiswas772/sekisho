@@ -1,6 +1,7 @@
 //! SkillScan: static review of an agent skill package, plus the hash lockfile.
 //! Nothing in a package is executed, imported or fetched.
 
+mod behave;
 mod flow;
 mod package;
 mod rules;

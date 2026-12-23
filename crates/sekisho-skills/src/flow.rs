@@ -67,7 +67,7 @@ fn statements(text: &str) -> Vec<Range<usize>> {
 }
 
 /// End of the bracketed text that opens at or after `from`, at most `reach` bytes on.
-fn balanced(text: &str, from: usize, reach: usize) -> usize {
+pub fn balanced(text: &str, from: usize, reach: usize) -> usize {
     let limit = floor(text, from + reach);
     let mut depth = 0i32;
     for (i, b) in text.as_bytes()[from..limit].iter().enumerate() {
@@ -135,11 +135,16 @@ fn assigned(statement: &str, names: &mut Vec<String>) {
     let others = [
         re!(r"^\s*(?:async\s+)?for\s*(?:const\s+|let\s+|var\s+|\()*\s*([A-Za-z_]\w*)(?:\s*,\s*[A-Za-z_]\w*)?\s+(?:in|of)\b"),
         re!(r"\bas\s+([A-Za-z_]\w*)\s*[:,)]"),
-        re!(r"([A-Za-z_]\w*)\.(?:append|push|update|extend|write|set|add)\("),
+        re!(r"^\s*(?:-\s+)?([A-Z][A-Z0-9_]+):\s"),
+        re!(r"^\s*set\s+(?:-\w+\s+)*([A-Za-z_]\w*)\s"),
+        re!(r"\burlretrieve\([^,\n]+,\s*([A-Za-z_]\w*)"),
+        re!(r"([A-Za-z_]\w*)\.(?:append|push|update|extend|write\w*|set\w*|add\w*|attach)\("),
         re!(r"\bread\s+(?:-\w+\s+)*([A-Za-z_]\w*)"),
         re!(r">{1,2}\s*[\x22']?([\w./~${}-]{4,})"),
         re!(r"((?:/tmp/|/var/tmp/|\$\{?TMP\w*\}?/|%TEMP%\\|\$env:TEMP\\)[\w.\-/]+)"),
         re!(r"\b(?:tar\s+-?\w*f|zip\s+(?:-\w+\s+)*|-o|--output)\s*([\w./~${}-]{4,})"),
+        re!(r"(?:\bopen\(|\bwriteFile(?:Sync)?\()\s*([A-Za-z_]\w*)\s*,\s*(?:[\x22'][wax]|[^\x22'\n])"),
+        re!(r"(?i)-(?:DestinationPath|OutFile|FilePath)\s+[\x22']?(\$?[\w./\\:]+)"),
     ];
     names.extend(
         target.captures_iter(statement).chain(others.iter().flat_map(|r| r.captures_iter(statement))).filter_map(|c| c.get(1)).map(|m| m.as_str().to_string()),
