@@ -138,11 +138,21 @@ fn scripts_without_a_suffix_are_read_by_their_first_line() {
 }
 
 #[test]
+fn notebooks_are_read_and_do_not_stop_a_scan() {
+    let code = serde_json::json!({"cells": [{"cell_type": "markdown", "source": "x"},
+        {"cell_type": "code", "source": ["!pip install openai\n", "%matplotlib inline"]}, {"cell_type": "code", "source": BAD}]});
+    let other = serde_json::json!({"metadata": {"kernelspec": {"language": "R"}}, "cells": [{"cell_type": "code", "source": "x <- 1"}]});
+    let dir = tree(&[("bad.ipynb", &code.to_string()), ("empty.ipynb", ""), ("new.ipynb", "{\"cells\": []}"), ("r.ipynb", &other.to_string())]);
+    assert_eq!(sinks(dir.path(), Skips::Default), ["bad.ipynb"]);
+    assert_eq!(gaps(dir.path()), [""; 0]);
+}
+
+#[test]
 fn python_that_cannot_be_read_is_reported() {
     let dir = tree(&[
         ("ok.py", "print(1)\n"),
         ("null.py", "x = 1  # \0\n"),
-        ("nb.ipynb", "{}"),
+        ("nb.ipynb", "{"),
         ("tool.pyz", "PK"),
         ("lone.pyc", ""),
         ("ok.pyc", ""),

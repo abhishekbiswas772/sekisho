@@ -57,7 +57,7 @@ pub fn exec() -> &'static Regex {
 }
 
 /// Runs text as code.
-fn loader() -> &'static Regex {
+pub fn loader() -> &'static Regex {
     re!(
         r"runInThisContext\(|runInNewContext\(|runInContext\(|vm\.Script\(|(?:(?m:^)|[^.\w$\n])(?:eval|exec)\(|(?:window|globalThis|global|self|builtins|__builtins__)\.(?:eval|exec)\(|\bnew Function\(|(?:(?m:^)|[^.\w$\n])Function\(|marshal\.loads\(|\._compile\(|\b(?:IEX|iex|Invoke-Expression)\b|\bAssembly\]?::Load\(|(?m:(?:^[ \t]*|[;&|(][ \t]*)eval\s+[\x22'$`])"
     )

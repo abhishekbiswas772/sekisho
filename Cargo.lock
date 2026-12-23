@@ -2054,6 +2054,7 @@ dependencies = [
  "ruff_python_parser",
  "ruff_text_size",
  "sekisho-core",
+ "serde_json",
  "tempfile",
  "time",
  "walkdir",

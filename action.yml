@@ -29,7 +29,4 @@ runs:
         echo "sarif=$sarif" >> "$GITHUB_OUTPUT"
         set -- "$SCAN_PATH" --no-skip --no-report --fail-on "$FAIL_ON"
         if [ "$REQUIRE_LOCK" != false ]; then set -- "$@" --require-lock; fi
-        status=0
-        sekisho scan all "$@" --format sarif --output "$sarif" || status=$?
-        sekisho scan all "$@" || true # readable copy for the job log
-        exit "$status"
+        sekisho scan all "$@" --format sarif --output "$sarif" # also prints the findings to the job log

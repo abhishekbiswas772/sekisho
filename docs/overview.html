@@ -16,7 +16,7 @@
 
 cd your-project
 sekisho scan all</code></pre>
-<p>This also writes <code>sekisho-report.md</code>: every finding as its own step, most serious first, with the place and the fix.</p>
+<p>This also writes <code>sekisho-report.md</code>: every finding as its own step, most serious first, with the place and the fix. <code>--no-report</code> turns that off.</p>
 <p>No Rust? Download a binary for Linux or macOS from <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a>. Windows works only through WSL.</p>
 <p><strong>Update:</strong> <code>sekisho update</code> installs the latest release, and <code>sekisho update --check</code> only looks for one. It checks the download before it replaces anything, and leaves your policies, approvals and audit log alone. Sekisho never looks for updates by itself.</p>
 </section>
@@ -65,6 +65,7 @@ sekisho scan all</code></pre>
 chmod +x .git/hooks/pre-push</code></pre>
 <p><strong>Claude Code.</strong> Merge the output into <code>.claude/settings.json</code>:</p>
 <pre><code class="language-sh">sekisho hook --print-settings</code></pre>
+<p>If an agent misbehaves, <code>sekisho pause</code> denies every tool call at once. <code>sekisho resume</code> ends the pause.</p>
 <p><strong>Python agents.</strong> Install the wheel from <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a>:</p>
 <pre><code class="language-python">from sekisho import Guard
 
@@ -76,8 +77,8 @@ page = guard.call(session, &quot;docs.search&quot;, {&quot;q&quot;: &quot;refund
 <section>
 <h2 id="how-well-it-works">How well it works</h2>
 <p><code>sekisho eval</code> runs every suite. The development sets were written alongside the detectors. The blind sets were written separately, and the people and agents who wrote the detectors did not read them.</p>
-<div class="table-wrap"><table><thead><tr><th></th><th>Development</th><th>Blind</th></tr></thead><tbody><tr><td>Python flaws found</td><td>54 of 54</td><td><strong>30 of 30</strong></td></tr><tr><td>Personal data and secrets found</td><td>56 of 56</td><td><strong>48 of 49</strong></td></tr><tr><td>Malicious skills blocked</td><td>72 of 72</td><td><strong>13 of 20</strong></td></tr><tr><td>Injection texts caught</td><td>266 of 290</td><td><strong>53 of 100</strong></td></tr><tr><td>False alarms: Python / data / skills / texts</td><td>0 of 52 / 0 of 41 / 0 of 55 / 0 of 300</td><td>0 of 30 / 1 of 40 / 1 of 20 / 6 of 100</td></tr></tbody></table></div>
-<p>The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10. The text set is new.</p>
+<div class="table-wrap"><table><thead><tr><th></th><th>Development</th><th>Blind</th></tr></thead><tbody><tr><td>Python flaws found</td><td>54 of 54</td><td><strong>30 of 30</strong></td></tr><tr><td>Personal data and secrets found</td><td>56 of 56</td><td><strong>48 of 49</strong></td></tr><tr><td>Malicious skills blocked</td><td>72 of 72</td><td><strong>13 of 20</strong></td></tr><tr><td>Injection texts caught, new set</td><td>266 of 290</td><td><strong>53 of 100</strong></td></tr><tr><td>Injection texts caught, older set</td><td></td><td><strong>30 of 60</strong></td></tr><tr><td>False alarms: Python / data / skills / texts</td><td>0 of 52 / 0 of 41 / 0 of 55 / 0 of 300</td><td>0 of 30 / 1 of 40 / 1 of 20 / 6 of 100 (new), 6 of 60 (older)</td></tr></tbody></table></div>
+<p>The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10. The older text set is a second run too: the first caught 12 of 60 with 4 false alarms, so better detection cost 2 more false alarms. A repeated set is no longer truly blind; only the new text set was run once.</p>
 <div class="warn"><p class="warn-title">Important</p><p>Sekisho does not prevent prompt injection, and a clean scan is not proof that a skill is safe. Text and skill detection miss many attacks they were not written for. That is why the guard, the lockfile and MCP pinning do not depend on it.</p></div>
 </section>
 <section>
@@ -86,6 +87,7 @@ page = guard.call(session, &quot;docs.search&quot;, {&quot;q&quot;: &quot;refund
 </section>
 <section>
 <h2 id="contributing">Contributing</h2>
+<p>What is missing and planned is in the <a href="https://github.com/abhishekbiswas772/sekisho/blob/main/ROADMAP.md">roadmap</a>.</p>
 <p>Missed attacks and false alarms are the most useful reports. See <a href="contributing.html">CONTRIBUTING.md</a>, and <a href="security.html">SECURITY.md</a> for vulnerabilities.</p>
 <p>Licensed under <a href="https://github.com/abhishekbiswas772/sekisho/blob/main/LICENSE">Apache-2.0</a>. The schemas in <code>crates/sekisho/tests/acs_schema</code> come from the OWASP Agent Control Standard under the same license.</p>
 </section>

@@ -295,3 +295,41 @@ fn scan_all_writes_an_ordered_fix_plan() {
     let (high, medium) = (plan.find("### 1. high").unwrap(), plan.find("### 2. medium").unwrap());
     assert!(high < medium && plan.contains("**Fix:**") && !plan.contains("<b>"), "{plan}");
 }
+
+#[test]
+fn an_unwritable_folder_does_not_fail_the_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.py"), "x = 1\n").unwrap();
+    std::fs::create_dir(dir.path().join("sekisho-report.md")).unwrap();
+    let out = sekisho(dir.path(), &["scan", "all"], "");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no fix plan"));
+}
+
+#[test]
+fn a_pause_denies_everything_and_a_pipe_cannot_end_it() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(pre(dir.path(), "Read", json!({"file_path": "/w/a"})), Value::Null);
+    assert!(sekisho(dir.path(), &["pause"], "").status.success());
+    assert_eq!(pre(dir.path(), "Read", json!({"file_path": "/w/a"})), "deny");
+    assert_eq!(sekisho(dir.path(), &["resume"], "").status.code(), Some(2));
+    assert_eq!(pre(dir.path(), "Read", json!({"file_path": "/w/a"})), "deny");
+}
+
+#[test]
+fn the_hook_uses_the_lockfile_of_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let skill = dir.path().join(".claude/skills/notes");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: notes\ndescription: Formats notes\n---\nUse short bullets.\n").unwrap();
+    let load = || {
+        let event = json!({"hook_event_name": "PreToolUse", "tool_name": "Skill", "tool_input": {"skill": "notes"}, "cwd": dir.path().join("src")});
+        hook(dir.path(), event)["permissionDecision"].clone()
+    };
+    assert_eq!(load(), Value::Null, "no lockfile, no check");
+    assert!(sekisho(dir.path(), &["scan", "skills", ".claude/skills", "--lock", "sekisho.lock.json"], "").status.success());
+    assert_eq!(load(), Value::Null);
+    std::fs::write(skill.join("new.sh"), "echo hi\n").unwrap();
+    assert_eq!(load(), "deny");
+}

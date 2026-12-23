@@ -6,11 +6,12 @@ mod calls;
 mod catalog;
 mod files;
 mod flow;
+mod notebook;
 mod project;
 mod solve;
 mod walk;
 
-pub use files::Skips;
+pub use files::{Skips, left_out};
 use flow::{Family, Taint};
 use project::Project;
 use regex::Regex;

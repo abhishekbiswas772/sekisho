@@ -15,6 +15,7 @@ use sekisho_guard::{Guard, Policy, State, load_secret};
 use sekisho_p2x::Skips;
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
@@ -94,6 +95,16 @@ enum Command {
         #[arg(last = true, required = true)]
         server: Vec<String>,
     },
+    /// Stop every tool call that uses this state directory, at once, until `sekisho resume`
+    Pause {
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
+    /// End a pause. Needs an interactive terminal
+    Resume {
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
     /// List waiting approvals, or resolve one
     Approvals {
         #[command(subcommand)]
@@ -151,6 +162,9 @@ enum Scan {
         /// Also lock blocked or incomplete skills, recording why
         #[arg(long, value_name = "REASON", requires = "lock")]
         accept: Option<String>,
+        /// Last day of that acceptance; after it, checks against the lockfile fail
+        #[arg(long, value_name = "YYYY-MM-DD", requires = "accept", value_parser = day)]
+        accept_until: Option<time::Date>,
     },
     /// Python code that uses model output
     P2x {
@@ -254,6 +268,17 @@ struct Report {
     verbose: bool,
 }
 
+fn day(text: &str) -> Result<time::Date, String> {
+    time::Date::parse(text, time::macros::format_description!("[year]-[month]-[day]")).map_err(|_| "write the date as YYYY-MM-DD".into())
+}
+
+/// Writes a file without following a link in its place, so a scanned project cannot redirect the write.
+fn write_plain(path: &Path, text: &str) -> Result<()> {
+    let flags = i32::try_from(rustix::fs::OFlags::NOFOLLOW.bits())?;
+    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(flags).open(path);
+    file.and_then(|mut f| f.write_all(text.as_bytes())).with_context(|| format!("cannot write {} (links are not followed)", path.display()))
+}
+
 impl Report {
     fn limit(&self) -> Severity {
         match self.fail_on {
@@ -265,13 +290,13 @@ impl Report {
 
     fn emit(&self, findings: &[Finding], extra: Value) -> Result<i32> {
         let verdict = verdict(findings, self.limit());
+        let body = table(findings, self.verbose);
+        let readable = format!("{body}{}verdict: {}", if body.is_empty() { "" } else { "\n\n" }, verdict.as_str());
         let text = match self.format {
-            Format::Table => {
-                let body = table(findings, self.verbose);
-                format!("{body}{}verdict: {}", if body.is_empty() { "" } else { "\n\n" }, verdict.as_str())
-            }
+            Format::Table => readable.clone(),
             Format::Json => {
-                let mut out = json!({"tool": "sekisho", "version": env!("CARGO_PKG_VERSION"), "verdict": verdict, "findings": to_json(findings)});
+                let mut out =
+                    json!({"schema_version": 1, "tool": "sekisho", "version": env!("CARGO_PKG_VERSION"), "verdict": verdict, "findings": to_json(findings)});
                 if let (Some(out), Value::Object(extra)) = (out.as_object_mut(), extra) {
                     out.extend(extra);
                 }
@@ -281,9 +306,10 @@ impl Report {
         };
         match &self.output {
             Some(path) => {
-                ensure!(!path.is_symlink(), "{} is a link; refusing to write through it", path.display());
-                std::fs::write(path, text + "\n").with_context(|| format!("cannot write {}", path.display()))?;
-                println!("verdict: {}  ({})", verdict.as_str(), path.display());
+                write_plain(path, &(text + "\n"))?;
+                // A JSON or SARIF file is for a machine, so the terminal still gets the findings.
+                let shown = if matches!(self.format, Format::Table) { format!("verdict: {}", verdict.as_str()) } else { readable };
+                println!("{shown}  ({})", path.display());
             }
             None => println!("{text}"),
         }
@@ -306,7 +332,7 @@ fn open(policy: &str, state: &str) -> Result<Guard> {
     Ok(Guard::open(Policy::load(policy)?, &state_dir(state)?)?)
 }
 
-fn scan_skills(paths: &[PathBuf], report: &Report, lock: Option<&Path>, accept: Option<&str>) -> Result<i32> {
+fn scan_skills(paths: &[PathBuf], report: &Report, lock: Option<&Path>, accept: Option<&str>, until: Option<time::Date>) -> Result<i32> {
     let roots: Vec<_> = paths.iter().flat_map(|p| sekisho_skills::discover(p)).collect();
     if roots.is_empty() {
         eprintln!("no SKILL.md found");
@@ -328,7 +354,7 @@ fn scan_skills(paths: &[PathBuf], report: &Report, lock: Option<&Path>, accept: 
         }
     }
     if let Some(lock) = lock {
-        let refused = sekisho_skills::write_lock(lock, &results, accept)?;
+        let refused = sekisho_skills::write_lock(lock, &results, accept, until)?;
         eprintln!("locked {} of {} skills in {}", results.len() - refused.len(), results.len(), lock.display());
         for name in refused {
             eprintln!("not locked: {} (use --accept \"reason\" after review)", safe(&name, 100));
@@ -357,7 +383,7 @@ fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, rep
     let python = !findings.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON);
     findings.retain(|f| f.message != sekisho_p2x::NO_PYTHON);
 
-    let skills = sekisho_skills::discover(root);
+    let skills = sekisho_skills::discover_except(root, |dir| sekisho_p2x::left_out(dir, skips));
     findings.extend(skills.iter().flat_map(|s| sekisho_skills::scan_skill(s).findings));
     let lock = root.join("sekisho.lock.json");
     if lock.exists() {
@@ -388,9 +414,11 @@ fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, rep
     eprintln!("scanned: Python {}, {} skills, {} MCP configs", if python { "yes" } else { "none found" }, skills.len(), configs.len());
     if write_plan {
         let path = Path::new("sekisho-report.md");
-        ensure!(!path.is_symlink(), "{} is a link; refusing to write through it", path.display());
-        std::fs::write(path, plan(&findings, verdict(&findings, report.limit()))).context("cannot write sekisho-report.md; use --no-report to skip it")?;
-        eprintln!("fix plan: sekisho-report.md");
+        // The plan is a convenience, so a read-only folder does not fail the scan.
+        match write_plain(path, &plan(&findings, verdict(&findings, report.limit()))) {
+            Ok(()) => eprintln!("fix plan: sekisho-report.md"),
+            Err(e) => eprintln!("no fix plan: {}", safe(&format!("{e:#}"), 300)),
+        }
     }
     report.emit(&findings, json!({"scanned": {"python": python, "skills": skills.len(), "mcp_configs": configs.len()}}))
 }
@@ -446,7 +474,9 @@ fn display(action: &Value) -> Result<String> {
 fn run(command: Command) -> Result<i32> {
     match command {
         Command::Scan(Scan::All { path, require_lock, no_skip, no_report, report }) => scan_all(&path, require_lock, skips(no_skip), !no_report, &report),
-        Command::Scan(Scan::Skills { paths, report, lock, accept }) => scan_skills(&paths, &report, lock.as_deref(), accept.as_deref()),
+        Command::Scan(Scan::Skills { paths, report, lock, accept, accept_until }) => {
+            scan_skills(&paths, &report, lock.as_deref(), accept.as_deref(), accept_until)
+        }
         Command::Scan(Scan::P2x { paths, no_skip, report }) => {
             let findings: Vec<_> = paths.iter().flat_map(|p| sekisho_p2x::scan_path_with(p, skips(no_skip))).collect();
             report.emit(&findings, json!({}))
@@ -524,6 +554,21 @@ fn run(command: Command) -> Result<i32> {
         }
         Command::Proxy { runtime, name, pins, session, pin, env, server } => {
             mcp::run_proxy(mcp::Proxy::new(runtime.open()?, &name, &pins, pin, session.as_deref())?, &server, &env)
+        }
+        Command::Pause { state } => {
+            let file = open("starter", &state)?.pause_file();
+            std::fs::write(&file, "")?;
+            println!("paused: every tool call that uses {} is denied until `sekisho resume`", file.parent().unwrap_or(&file).display());
+            Ok(0)
+        }
+        Command::Resume { state } => {
+            // An agent must not be able to lift the pause by running this itself.
+            ensure!(std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), "resume needs an interactive terminal");
+            match std::fs::remove_file(open("starter", &state)?.pause_file()) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => println!("resumed"),
+            }
+            Ok(0)
         }
         Command::Approvals { command: ApprovalsCommand::List { runtime } } => {
             let waiting = runtime.open()?.pending()?;

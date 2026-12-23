@@ -15,7 +15,7 @@ tools:
       command:
         type: text
         deny:
-          - '\bsekisho\s+(-\S+\s+(\S+\s+)?)*(approvals|guard|hook)\b'
+          - '\bsekisho\s+(-\S+\s+(\S+\s+)?)*(approvals|guard|hook|resume)\b'
           - '\.sekisho\b'
         ask:
           # a download piped into an interpreter, or run by substitution
@@ -47,6 +47,8 @@ tools:
           # one-line programs with an HTTP client
           - '(?s)\b(python[\d.]*|node|deno|bun|ruby|perl|php)\s+-.*(https?://|\burllib|\brequests\.|\bhttp\.client|\bfetch\()'
           - '/dev/(tcp|udp)/'
+          # reading files that other people wrote
+          - '(?i)\b(cat|bat|less|more|head|tail|grep|rg|sed|awk|strings|pdftotext)\s[^;&|\n]*(\b(node_modules|site-packages|vendor|third_party|downloads)/|\.(pdf|eml|mbox|msg)\b)'
         taint_unless:            # a plain request to this machine; an option not listed here, such as a proxy or a redirect, still taints
           - '(?x-i)\b(curl|wget|https?|httpie|xh)
               (\s+(-[sSfvikINGn]+|--(silent|show-error|fail|verbose|include|head|insecure|compressed|no-buffer|get)
@@ -60,7 +62,13 @@ tools:
     side_effect: read
     action: allow
     output: internal
-    args: {file_path: {type: text, required: true, ask: [*credentials]}, "*": {type: text}}
+    args:
+      file_path:
+        type: text
+        required: true
+        ask: [*credentials]
+        taint: ['(?i)((^|[/\s"''])(node_modules|site-packages|vendor|third_party|downloads)/|\.(pdf|eml|mbox|msg)\b)']   # files that other people wrote
+      "*": {type: text}
   - {name: Grep, side_effect: read, action: allow, output: internal}
   - {name: Glob, side_effect: read, action: allow, output: internal}
   - {name: LSP, side_effect: read, action: allow, output: internal}

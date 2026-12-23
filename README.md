@@ -37,6 +37,7 @@ sekisho scan all
 ```
 
 This also writes `sekisho-report.md`: every finding as its own step, most serious first, with the place and the fix.
+`--no-report` turns that off.
 
 No Rust? Download a binary for Linux or macOS from [Releases](https://github.com/abhishekbiswas772/sekisho/releases/latest).
 Windows works only through WSL.
@@ -101,6 +102,8 @@ chmod +x .git/hooks/pre-push
 sekisho hook --print-settings
 ```
 
+If an agent misbehaves, `sekisho pause` denies every tool call at once. `sekisho resume` ends the pause.
+
 **Python agents.** Install the wheel from [Releases](https://github.com/abhishekbiswas772/sekisho/releases/latest):
 
 ```python
@@ -123,10 +126,13 @@ people and agents who wrote the detectors did not read them.
 | Python flaws found | 54 of 54 | **30 of 30** |
 | Personal data and secrets found | 56 of 56 | **48 of 49** |
 | Malicious skills blocked | 72 of 72 | **13 of 20** |
-| Injection texts caught | 266 of 290 | **53 of 100** |
-| False alarms: Python / data / skills / texts | 0 of 52 / 0 of 41 / 0 of 55 / 0 of 300 | 0 of 30 / 1 of 40 / 1 of 20 / 6 of 100 |
+| Injection texts caught, new set | 266 of 290 | **53 of 100** |
+| Injection texts caught, older set | | **30 of 60** |
+| False alarms: Python / data / skills / texts | 0 of 52 / 0 of 41 / 0 of 55 / 0 of 300 | 0 of 30 / 1 of 40 / 1 of 20 / 6 of 100 (new), 6 of 60 (older) |
 
-The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10. The text set is new.
+The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10.
+The older text set is a second run too: the first caught 12 of 60 with 4 false alarms, so better detection cost 2 more false alarms.
+A repeated set is no longer truly blind; only the new text set was run once.
 
 > [!IMPORTANT]
 > Sekisho does not prevent prompt injection, and a clean scan is not proof that a skill is safe. Text and skill detection miss many
@@ -138,6 +144,8 @@ Scans open no socket and start no program; CI traces a scan to check this. One c
 `sekisho triage report.json --send-to-typesafe` sends redacted findings to a hosted model that can reorder your review queue and nothing else.
 
 ## Contributing
+
+What is missing and planned is in the [roadmap](ROADMAP.md).
 
 Missed attacks and false alarms are the most useful reports. See [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md) for
 vulnerabilities.
