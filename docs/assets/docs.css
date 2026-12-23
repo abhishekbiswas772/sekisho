@@ -1,0 +1,66 @@
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#eceaf4);--soft:light-dark(#5a5864,#a5a3b8);--line:light-dark(#d9d9e0,#2c2e42);--code:light-dark(#f3f3f7,#171928);--blue:light-dark(#1d2bd8,#9aa4ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Spectral,"Iowan Old Style",Palatino,Georgia,serif;font-weight:500;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(34px,6vw,52px);margin:0 0 16px}h2{font-size:32px;margin:0 0 14px}h3{font-size:21px;margin:30px 0 8px}
+h2,h3,h4{scroll-margin-top:72px}
+p,li{max-width:68ch}a{color:var(--blue)}
+.hero{background:#1d2bd8;color:#fff;padding:clamp(32px,6vw,72px) max(5vw,16px)}
+.hero>*,main,nav div{max-width:1080px;margin-inline:auto}.hero p{font-size:18px;margin-block:0 28px}.hero p,.hero h1{max-width:1080px}
+.path{list-style:none;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:3px solid #fff}
+.path li{padding:22px 18px 0 0;position:relative}.path li::before{content:"";position:absolute;top:-10px;left:0;width:17px;height:17px;border-radius:50%;background:#fff}
+.path b{display:block;font:500 21px/1.2 Spectral,"Iowan Old Style",Palatino,Georgia,serif}.path a{color:#fff}.path span{display:block;font-size:15px;margin:4px 0 6px}
+nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:1;padding-inline:max(5vw,16px)}
+nav div{display:flex;gap:22px;overflow-x:auto}nav a{flex:none;padding:12px 0;text-decoration:none;font-size:15px}
+nav a[aria-current=page]{color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:6px}
+main{padding:0 max(5vw,16px)}@media(min-width:1200px){main{padding-inline:0}}
+section{padding-block:44px;border-bottom:1px solid var(--line)}
+pre{background:var(--code);padding:16px;margin:0;overflow-x:auto;font-size:14px;line-height:1.5;border-radius:4px}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92em;overflow-wrap:anywhere}pre code{font-size:1em;overflow-wrap:normal}
+.box{margin:12px 0 18px}.box button{display:block;margin:0 0 4px auto;min-height:44px;padding:0 14px;font:inherit;font-size:14px;color:var(--blue);background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-bottom:1px solid var(--line)}th{color:var(--soft);font-weight:500}
+.warn{border:1px solid var(--blue);padding:14px 18px;border-radius:4px;margin:0 0 16px}
+.warn>:first-child{margin-top:0}.warn>:last-child{margin-bottom:0}
+.warn .warn-title{font-weight:600;margin-bottom:4px}
+
+/* Subpages generated from Markdown by .github/scripts/build-docs.py */
+.hero.short{padding-block:clamp(26px,4.5vw,48px)}
+.hero.short h1{font-size:clamp(30px,5vw,44px);margin-bottom:8px}
+.hero.short p{margin:0;font-size:17px}
+.doc section>:last-child{margin-bottom:0}
+.doc p{margin:0 0 14px}
+.doc ul,.doc ol{padding-left:24px;margin:0 0 14px}
+.doc li{margin:6px 0}
+.doc li>ul,.doc li>ol{margin-top:6px;margin-bottom:0}
+.doc strong{font-weight:600}
+.table-wrap{overflow-x:auto;margin:0 0 16px}
+.table-wrap table{width:100%}
+.table-wrap code{overflow-wrap:normal}
+blockquote{margin:0 0 16px;padding:2px 0 2px 16px;border-left:3px solid var(--line);color:var(--soft)}
+hr{border:0;border-top:1px solid var(--line);margin:28px 0}
+.shot{margin:36px 0 0}
+.shot img{display:block;width:min(100%,760px);height:auto;border-radius:8px}
+.doc img{max-width:100%;height:auto}
+footer{padding:24px max(5vw,16px) 40px;color:var(--soft);font-size:14px}
+footer div{max-width:1080px;margin-inline:auto}
+footer p{margin:0}
+.docs{list-style:none;padding:0;margin:18px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.docs li{margin:0;border:1px solid var(--line);border-radius:6px;padding:16px 18px;max-width:none}
+.docs b{display:block;font:500 20px/1.2 Spectral,"Iowan Old Style",Palatino,Georgia,serif;margin-bottom:4px}
+.docs a{text-decoration:none}.docs a:hover b,.docs a:focus-visible b{text-decoration:underline}
+.docs span{display:block;color:var(--soft);font-size:14px;line-height:1.45}
+
+/* Flow diagram on the overview page */
+.flow{margin:8px 0 18px;overflow-x:auto}
+.flow svg{display:block;width:100%;min-width:720px;max-width:1080px;height:auto}
+.flow .box{fill:var(--code);stroke:var(--line);stroke-width:1.5}
+.flow .lbl{fill:var(--ink);font:500 14.5px Inter,system-ui,sans-serif}
+.flow .edge{stroke:var(--soft);stroke-width:1.6;fill:none}
+.flow .arrowhead{fill:var(--soft)}
+.flow .elabel{fill:var(--soft);font:13px Inter,system-ui,sans-serif}
+
+@media(max-width:760px){.docs{grid-template-columns:1fr}}
+@media(max-width:640px){.path{grid-template-columns:1fr;border-top:0;border-left:3px solid #fff;margin-left:8px}.path li{padding:0 0 18px 22px}.path li::before{top:4px;left:-10px}table{font-size:14px}.doc section{padding-block:36px}.table-wrap table{min-width:560px}}

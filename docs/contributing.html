@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Contributing · Sekisho</title>
+<meta name="description" content="How to contribute to Sekisho: local checks, rules for detectors and benchmarks, and the release process.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from CONTRIBUTING.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Contributing</h1>
+<p>How to build, test and send changes to Sekisho.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="changelog.html">Changelog</a><a href="contributing.html" aria-current="page">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<p>You need Rust 1.100 or later on Linux or macOS.</p>
+<pre><code class="language-sh">cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --exclude sekisho-py
+cargo run --release -- eval</code></pre>
+<ul><li>Add a failing test or a benchmark case first, then the fix.</li><li>A new detection rule needs a harmless look-alike in the benchmark, so that false alarms show.</li><li>Do not tune a rule on a <code>*_holdout</code> file. They measure what the rules were not written for.</li><li>Scanners never execute, import or fetch what they read. The guard may only make a decision stricter.</li><li>Never commit a real secret. Write made-up ones with an escape, for example <code>&quot;AK\u0049A...&quot;</code>, so secret scanners ignore them.</li></ul>
+</section>
+<section>
+<h2 id="release">Release</h2>
+<p>Update <code>version</code> in <code>Cargo.toml</code> and add a section to <code>CHANGELOG.md</code>, then push a tag such as <code>v0.2.1</code>. CI builds, tests and publishes it.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>
