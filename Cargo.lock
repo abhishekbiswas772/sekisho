@@ -2028,7 +2028,9 @@ dependencies = [
 name = "sekisho-guard"
 version = "0.2.1"
 dependencies = [
+ "aws-lc-rs",
  "getrandom 0.4.4",
+ "hex",
  "regex",
  "rusqlite",
  "rustix",

@@ -19,52 +19,88 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 const ENV_KEEP: [&str; 8] = ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "SHELL", "SystemRoot"];
 const MAX_LINE: u64 = 20_000_000;
 
-/// Read an mcp.json style file. Nothing is started and nothing is fetched.
-pub fn scan_config(path: &Path) -> Vec<Finding> {
+/// The servers in an mcp.json style file, by name.
+pub fn read_config(path: &Path) -> Result<Vec<(String, Value)>, String> {
+    let read = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()));
+    let data: Value = read.map_err(|e| format!("cannot read MCP config: {e}"))?;
+    let groups: Vec<_> = ["mcpServers", "servers"].iter().filter_map(|k| data.get(k)).collect();
+    if groups.is_empty() || groups.iter().any(|g| !g.is_object()) {
+        return Err("no mcpServers object".into());
+    }
+    Ok(groups.into_iter().filter_map(Value::as_object).flatten().map(|(name, server)| (name.clone(), server.clone())).collect())
+}
+
+/// The program that a server entry starts, by its lowercase stem, and its arguments.
+pub fn launch(server: &Value) -> (String, Vec<&str>) {
+    let mut words: Vec<_> = server["command"].as_str().into_iter().collect();
+    words.extend(server["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
+    let stem = |word: &str| Path::new(word).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_lowercase();
+    // `env A=b bash -c ...` runs bash
+    while words.first().is_some_and(|w| stem(w) == "env") {
+        let program = words.iter().skip(1).position(|w| !w.starts_with('-') && !w.contains('='));
+        words.drain(..program.map_or(words.len(), |i| i + 1));
+    }
+    let program = words.first().map(|w| stem(w)).unwrap_or_default();
+    (program, words.split_off(words.len().min(1)))
+}
+
+/// The packages or the image that the program downloads, as far as they can be told, and whether all have an exact version.
+/// None for a program that downloads nothing.
+pub fn fetched<'a>(program: &str, args: &[&'a str]) -> Option<(Vec<&'a str>, bool)> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^.+(?:@|==)v?\d+\.\d+\.\d+[\w.+-]*$").expect("valid pattern"));
     static DIGEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@sha256:[0-9a-f]{64}$").expect("valid pattern"));
+    match program {
+        "npx" | "bunx" | "uvx" | "pipx" | "pnpm" | "yarn" => {
+            let found = packages(args);
+            let pinned = found.as_ref().is_some_and(|p| p.iter().all(|p| VERSION.is_match(p)));
+            Some((found.unwrap_or_default(), pinned))
+        }
+        "docker" | "podman" => Some((image(args).into_iter().collect(), args.iter().any(|a| DIGEST.is_match(a)))),
+        _ => None,
+    }
+}
+
+/// The image of `docker run`. None when an unknown option makes that unclear: its value could be a secret.
+fn image<'a>(args: &[&'a str]) -> Option<&'a str> {
+    let mut args = args.iter().copied().skip_while(|a| *a == "container");
+    args.next().filter(|a| *a == "run")?;
+    while let Some(arg) = args.next() {
+        match arg {
+            "-i" | "-t" | "-it" | "-ti" | "-d" | "--rm" | "--init" | "--interactive" | "--tty" | "--read-only" | "--privileged" => {}
+            "-e" | "--env" | "--env-file" | "-v" | "--volume" | "--mount" | "--name" | "--network" | "--net" | "-p" | "--publish" | "-w" | "--workdir"
+            | "-u" | "--user" | "--platform" | "--entrypoint" | "--pull" | "--add-host" => drop(args.next()?),
+            _ if arg.starts_with("--") && arg.contains('=') => {}
+            _ if arg.starts_with('-') => return None,
+            _ => return Some(arg),
+        }
+    }
+    None
+}
+
+/// Read an mcp.json style file. Nothing is started and nothing is fetched.
+pub fn scan_config(path: &Path) -> Vec<Finding> {
     static LOOPBACK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^http://(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)").expect("valid pattern"));
 
     let file = path.display().to_string();
-    let unread = |why: String| vec![Finding::new("SEK-MCP-900", "incomplete", Severity::High, file.clone(), 0, why).incomplete()];
-    let data: Value = match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())) {
-        Ok(data) => data,
-        Err(e) => return unread(format!("cannot read MCP config: {e}")),
+    let servers = match read_config(path) {
+        Ok(servers) => servers,
+        Err(why) => return vec![Finding::new("SEK-MCP-900", "incomplete", Severity::High, file, 0, why).incomplete()],
     };
-    let groups: Vec<_> = ["mcpServers", "servers"].iter().filter_map(|k| data.get(k)).collect();
-    if groups.is_empty() || groups.iter().any(|g| !g.is_object()) {
-        return unread("no mcpServers object".into());
-    }
     let mut out = Vec::new();
-    for (name, server) in groups.into_iter().filter_map(Value::as_object).flatten() {
+    for (name, server) in &servers {
         let mut add =
             |rule, severity, message: &str, fix| out.push(Finding::new(rule, "mcp_config", severity, file.clone(), 0, format!("{name}: {message}")).fix(fix));
-        let mut words: Vec<_> = server["command"].as_str().into_iter().collect();
-        words.extend(server["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
-        let stem = |word: &str| Path::new(word).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_lowercase();
-        // `env A=b bash -c ...` runs bash
-        while words.first().is_some_and(|w| stem(w) == "env") {
-            let program = words.iter().skip(1).position(|w| !w.starts_with('-') && !w.contains('='));
-            words.drain(..program.map_or(words.len(), |i| i + 1));
-        }
-        let base = words.first().map(|w| stem(w)).unwrap_or_default();
-        let base = base.as_str();
-        let args = words.get(1..).unwrap_or_default();
-        if matches!(base, "sh" | "bash" | "zsh" | "cmd" | "powershell" | "pwsh") {
+        let (program, args) = launch(server);
+        if matches!(&*program, "sh" | "bash" | "zsh" | "cmd" | "powershell" | "pwsh") {
             add("SEK-MCP-004", Severity::High, "server starts through a shell", "Call the server executable directly.");
         }
-        if matches!(base, "npx" | "bunx" | "uvx" | "pipx" | "pnpm" | "yarn" | "docker" | "podman") {
-            let container = matches!(base, "docker" | "podman");
-            let pinned =
-                if container { args.iter().any(|a| DIGEST.is_match(a)) } else { packages(args).is_some_and(|p| p.iter().all(|p| VERSION.is_match(p))) };
-            if !pinned {
-                add(
-                    "SEK-MCP-001",
-                    Severity::Medium,
-                    "the package has no exact version",
-                    "Pin an exact version or digest so an update cannot change the server silently.",
-                );
-            }
+        if fetched(&program, &args).is_some_and(|(_, pinned)| !pinned) {
+            add(
+                "SEK-MCP-001",
+                Severity::Medium,
+                "the package has no exact version",
+                "Pin an exact version or digest so an update cannot change the server silently.",
+            );
         }
         let url = server["url"].as_str().or(server["serverUrl"].as_str()).unwrap_or_default();
         let url = url.trim().to_lowercase();

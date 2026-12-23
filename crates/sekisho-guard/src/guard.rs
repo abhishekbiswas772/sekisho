@@ -83,6 +83,11 @@ pub struct Pending {
     pub expires: f64,
 }
 
+type Head = (Option<String>, i64, Option<String>);
+type Row = (i64, String, String);
+/// By session: the stored head, and the entries as number, text and seal.
+pub(crate) type Log = BTreeMap<String, (Option<Head>, Vec<Row>)>;
+
 struct Session {
     agent: String,
     intent: Option<String>,
@@ -197,6 +202,15 @@ impl Guard {
 
     /// Screen text, or any JSON value containing text. Forward `value`, never the original.
     pub fn inspect(&self, session: &str, content: &Value, channel: Channel, trusted: bool, step: Option<Step>) -> Result<Decision> {
+        self.screen(session, content, channel, trusted, step, Disposition::Deny)
+    }
+
+    /// `inspect` for something that has already happened. The answer never goes beyond `most`; the session is marked all the same.
+    pub fn observe(&self, session: &str, content: &Value, channel: Channel, most: Disposition, step: Step) -> Result<Decision> {
+        self.screen(session, content, channel, true, Some(step), most)
+    }
+
+    fn screen(&self, session: &str, content: &Value, channel: Channel, trusted: bool, step: Option<Step>, most: Disposition) -> Result<Decision> {
         let mut d = Decision::new(Value::Null);
         if too_deep(content) {
             d.tighten(Disposition::Deny, "content_too_deep: content is nested too deeply to inspect");
@@ -219,6 +233,7 @@ impl Guard {
         let mut rules: Vec<_> = d.signals.iter().map(|s| s.rule).collect();
         rules.sort_unstable();
         rules.dedup();
+        d.disposition = d.disposition.min(most);
         self.write(|tx| {
             self.session(tx, session)?;
             tx.execute("UPDATE sessions SET tainted=max(tainted,?), sensitive=max(sensitive,?) WHERE id=?", params![tainted, sensitive, session])?;
@@ -228,6 +243,19 @@ impl Guard {
         Ok(d)
     }
 
+    /// A subagent returned to this session, so what it saw counts as seen here. Nothing is known about a session that is not in this
+    /// state directory, so that one counts as tainted.
+    pub fn absorb(&self, session: &str, child: &str) -> Result<()> {
+        self.write(|tx| {
+            self.session(tx, session)?;
+            let known: Option<(bool, bool)> =
+                tx.query_row("SELECT tainted, sensitive FROM sessions WHERE id=?", [child], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+            let (tainted, sensitive) = known.unwrap_or((true, false));
+            tx.execute("UPDATE sessions SET tainted=max(tainted,?), sensitive=max(sensitive,?) WHERE id=?", params![tainted, sensitive, session])?;
+            Ok(())
+        })
+    }
+
     // --- actions ---
 
     /// Decide one exact action. Run the arguments in `value`, never the original ones.
@@ -235,13 +263,34 @@ impl Guard {
     /// With `approvals` false an `ask` is left to the caller's own prompt and no approval is stored or used.
     /// The answer is never reported back, so such a call counts as run: against `max_calls`, and for taint and sensitivity.
     pub fn authorize(&self, session: &str, tool: &str, args: &Map<String, Value>, approvals: bool, step: Option<Step>) -> Result<Decision> {
+        self.settle(session, tool, args, approvals, step, |state| self.policy.evaluate(tool, args, state))
+    }
+
+    /// Decide one write to agent memory that is not a tool call. `args` is everything that would be stored.
+    pub fn authorize_memory(&self, session: &str, args: &Map<String, Value>, step: Option<Step>) -> Result<Decision> {
+        self.settle(session, "memory.store", args, true, step, |state| {
+            let mut d = Decision::new(Value::Object(args.clone()));
+            self.policy.check_memory("this entry", state.tainted, &mut d);
+            d
+        })
+    }
+
+    fn settle(
+        &self,
+        session: &str,
+        tool: &str,
+        args: &Map<String, Value>,
+        approvals: bool,
+        step: Option<Step>,
+        judge: impl FnOnce(&State) -> Decision,
+    ) -> Result<Decision> {
         self.write(|tx| {
             let s = self.session(tx, session)?;
             let calls: Option<i64> = tx.query_row("SELECT n FROM calls WHERE session=? AND tool=?", [session, tool], |r| r.get(0)).optional()?;
             let calls = u64::try_from(calls.unwrap_or(0)).unwrap_or(u64::MAX);
             let ceiling =
                 s.ceiling.map(|c| serde_json::from_str(&c).map_err(|_| GuardError::State("stored capability ceiling is damaged".into()))).transpose()?;
-            let mut d = self.policy.evaluate(tool, args, &State { tainted: s.tainted, sensitive: s.sensitive, calls, ceiling });
+            let mut d = judge(&State { tainted: s.tainted, sensitive: s.sensitive, calls, ceiling });
             // A folder that cannot be read counts as paused.
             if self.pause_file().try_exists().unwrap_or(true) {
                 d.tighten(Disposition::Deny, "paused: a person stopped all tool calls; `sekisho resume` allows them again");
@@ -404,11 +453,13 @@ impl Guard {
     ///
     /// A copy of the whole database put back later, or a session deleted with all its entries, cannot be seen from inside the file.
     pub fn verify_audit(&self) -> Result<Vec<String>> {
-        type Head = (Option<String>, i64, Option<String>);
-        type Row = (i64, String, String);
+        Ok(self.problems(&self.read_log()?))
+    }
+
+    pub(crate) fn read_log(&self) -> Result<Log> {
         let mut db = self.db();
         let tx = db.transaction()?; // one snapshot for both tables
-        let mut sessions: BTreeMap<String, (Option<Head>, Vec<Row>)> = BTreeMap::new();
+        let mut sessions = Log::new();
         let mut query = tx.prepare("SELECT id, head, entries, seal FROM sessions")?;
         for row in query.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))? {
             let (id, head) = row?;
@@ -419,35 +470,28 @@ impl Guard {
             let (id, entry) = row?;
             sessions.entry(id).or_default().1.push(entry);
         }
+        Ok(sessions)
+    }
+
+    pub(crate) fn problems(&self, log: &Log) -> Vec<String> {
         let mut problems = Vec::new();
-        for (id, (stored, chain)) in sessions {
+        for (id, (stored, chain)) in log {
             let mut head: Option<String> = None;
             let bad = chain.iter().zip(1..).find(|((n, text, seal), i)| {
-                let hash = self.verify_entry(&id, *i, text, head.as_deref());
-                let ok = n == i && hash.as_ref().is_some_and(|h| *seal == self.seal(&id, *i, h));
+                let hash = serde_json::from_str(text).ok().and_then(|entry| verify_entry(id, *i, &entry, head.as_deref()));
+                let ok = n == i && hash.as_ref().is_some_and(|h| *seal == self.seal(id, *i, h));
                 head = hash;
                 !ok
             });
             let count = chain.len() as i64;
-            let sealed = head.as_ref().map(|h| self.head_seal(&id, count, h));
+            let sealed = head.as_ref().map(|h| self.head_seal(id, count, h));
             if let Some((_, i)) = bad {
                 problems.push(format!("session {id}: entry {i} was altered, removed or reordered"));
-            } else if stored != Some((head, count, sealed)) {
+            } else if *stored != Some((head, count, sealed)) {
                 problems.push(format!("session {id}: log ends early or its head was altered"));
             }
         }
-        Ok(problems)
-    }
-
-    /// The entry's hash, if the entry is number `n` of this session and follows `previous`.
-    fn verify_entry(&self, session: &str, n: i64, text: &str, previous: Option<&str>) -> Option<String> {
-        let entry: Value = serde_json::from_str(text).ok()?;
-        let hash = entry_hash(entry.as_object()?)?;
-        (entry["entry_id"] == n.to_string().as_str()
-            && entry["x_session"] == session
-            && entry["previous_hash"].as_str() == previous
-            && entry["entry_hash"] == hash.as_str())
-        .then_some(hash)
+        problems
     }
 
     pub fn audit_entries(&self, session: Option<&str>) -> Result<Vec<Value>> {
@@ -468,11 +512,21 @@ impl Guard {
     }
 }
 
+/// The entry's hash, if the entry is number `n` of this session and follows `previous`.
+pub(crate) fn verify_entry(session: &str, n: i64, entry: &Value, previous: Option<&str>) -> Option<String> {
+    let hash = entry_hash(entry.as_object()?)?;
+    (entry["entry_id"] == n.to_string().as_str()
+        && entry["x_session"] == session
+        && entry["previous_hash"].as_str() == previous
+        && entry["entry_hash"] == hash.as_str())
+    .then_some(hash)
+}
+
 fn now() -> Result<f64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| GuardError::State("the clock is before 1970".into()))?.as_secs_f64())
 }
 
-fn timestamp() -> Result<String> {
+pub(crate) fn timestamp() -> Result<String> {
     let format = time::macros::format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
     OffsetDateTime::now_utc().format(format).map_err(|e| GuardError::State(format!("the clock is unusable: {e}")))
 }

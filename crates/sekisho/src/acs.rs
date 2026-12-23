@@ -20,8 +20,10 @@ const SKEW_MS: i128 = 300_000;
 // shortcut: a stalled local client holds a worker, tiny_http has no read timeout; change the server if this must resist local abuse
 const WORKERS: usize = 64;
 
-const METHODS: [&str; 14] = [
+const METHODS: [&str; 20] = [
     "steps/sessionStart",
+    "steps/turnStart",
+    "steps/turnEnd",
     "steps/agentTrigger",
     "steps/userMessage",
     "steps/agentResponse",
@@ -32,7 +34,11 @@ const METHODS: [&str; 14] = [
     "steps/toolCallResult",
     "steps/skillRegister",
     "steps/skillLoad",
+    "steps/skillUnload",
     "steps/subagentStart",
+    "steps/subagentStop",
+    "steps/preCompact",
+    "steps/postCompact",
     "steps/sessionEnd",
     "system/ping",
 ];
@@ -219,11 +225,87 @@ impl Guardian {
             "steps/toolCallResult" => self.content(session, payload, Channel::ToolResult, "outputs", step),
             "steps/knowledgeRetrieval" => self.content(session, payload, Channel::Retrieval, "results", step),
             "steps/memoryContextRetrieval" => self.content(session, payload, Channel::Memory, "results", step),
-            "steps/memoryStore" => self.content(session, payload, Channel::Memory, "content", step),
+            "steps/memoryStore" => self.memory_store(session, payload, step),
             "steps/skillRegister" | "steps/skillLoad" => plain(self.skill(session, payload, step)?),
             "steps/subagentStart" => plain(self.guard.authorize(session, "subagent.start", &Map::new(), true, Some(step))?),
+            "steps/turnStart" => {
+                text_field(payload, "turn_id")?;
+                one_of(payload, "triggered_by", &["user_message", "auto_continuation", "agent_loop", "subagent_return", "scheduled", "external_event"])?;
+                plain(self.note(session, step)?)
+            }
+            "steps/preCompact" => {
+                step_ids(payload, "entries_to_compact")?;
+                one_of(payload, "triggered_by", &["size_threshold", "manual", "agent_initiated", "framework_initiated"])?;
+                plain(self.note(session, step)?)
+            }
+            "steps/skillUnload" => {
+                text_field(payload, "skill_id")?;
+                one_of(payload, "reason", &["session_end", "explicit_unload", "replaced", "error"])?;
+                plain(self.note(session, step)?)
+            }
+            "steps/turnEnd" => {
+                text_field(payload, "turn_id")?;
+                one_of(payload, "outcome", &["completed", "deferred", "error", "interrupted", "denied_at_start"])?;
+                plain(self.guard.observe(session, &payload["summary"]["value"], Channel::ModelOutput, Disposition::Allow, step)?)
+            }
+            "steps/subagentStop" => {
+                let child = payload["subagent_session_id"].as_str().filter(|s| Uuid::parse_str(s).is_ok());
+                let child = child.ok_or_else(|| invalid("subagent_session_id must be a UUID"))?;
+                one_of(payload, "outcome", &["completed", "failed", "cancelled", "timeout", "denied_at_spawn"])?;
+                if payload["outcome"] != "denied_at_spawn" {
+                    self.guard.absorb(session, child)?;
+                }
+                plain(self.guard.observe(session, &payload["summary"]["value"], Channel::AgentMessage, Disposition::Allow, step)?)
+            }
+            "steps/postCompact" => self.compacted(session, payload, step),
             _ => plain(self.trigger(session, payload, step)?),
         }
+    }
+
+    /// A step that carries nothing to judge. It only belongs in the audit chain.
+    fn note(&self, session: &str, step: Step) -> Result<Decision, RpcError> {
+        let d = Decision::new(Value::Null);
+        self.guard.record(session, &d, step)?;
+        Ok(d)
+    }
+
+    /// ACS forbids a refusal here, so a summary that would be withheld is replaced instead. Taint belongs to the session, which goes on,
+    /// so a summary cannot wash it off.
+    fn compacted(&self, session: &str, payload: &Value, step: Step) -> Result<Answer, RpcError> {
+        step_ids(payload, "entries_compacted")?;
+        for field in ["pre_compact_chain_hash", "post_compact_chain_hash"] {
+            let hash = payload[field].as_str().unwrap_or_default();
+            if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(invalid(format!("{field} must be a SHA-256 hash in lowercase hex")));
+            }
+        }
+        let summary = &payload["summary"]["value"];
+        if !summary.is_string() || !payload["summary"]["provenance"].is_object() {
+            return Err(invalid("summary needs a value and its provenance"));
+        }
+        let decision = self.guard.observe(session, summary, Channel::AgentMessage, Disposition::Modify, step)?;
+        let mut extra = Map::new();
+        if decision.disposition == Disposition::Modify {
+            extra.insert("modifications".into(), json!({"redactions": [{"path": "/summary/value", "replacement": decision.value}]}));
+        }
+        Ok((decision, extra))
+    }
+
+    /// The content is screened first, so that a person is shown, and approves, what would really be stored.
+    fn memory_store(&self, session: &str, payload: &Value, step: Step) -> Result<Answer, RpcError> {
+        let (screened, extra) = self.content(session, payload, Channel::Memory, "content", step.clone())?;
+        if screened.disposition == Disposition::Deny || !self.guard.policy().guards_memory() {
+            return Ok((screened, extra));
+        }
+        let mut entry = payload.clone();
+        for edit in extra.get("modifications").and_then(|m| m["redactions"].as_array()).into_iter().flatten() {
+            if let Some(slot) = edit["path"].as_str().and_then(|path| entry.pointer_mut(path)) {
+                *slot = edit["replacement"].clone();
+            }
+        }
+        let args = entry.as_object().ok_or_else(|| invalid("payload must be an object"))?;
+        let decision = self.guard.authorize_memory(session, args, Some(step))?;
+        Ok(if decision.allowed() { (screened, extra) } else { (decision, Map::new()) })
     }
 
     fn tool_call(&self, session: &str, payload: &Value, step: Step) -> Result<Answer, RpcError> {
@@ -271,8 +353,10 @@ impl Guardian {
             self.guard.record(session, &d, step)?;
             return Ok((d, Map::new()));
         }
-        let trusted = channel == Channel::ToolResult
-            && payload["tool"]["name"].as_str().is_some_and(|name| matches!(self.guard.policy().tool(name).output, Output::Internal));
+        // What the agent stores comes from this session, so it brings in nothing new.
+        let trusted = step.method == "steps/memoryStore"
+            || channel == Channel::ToolResult
+                && payload["tool"]["name"].as_str().is_some_and(|name| matches!(self.guard.policy().tool(name).output, Output::Internal));
         // Screened as a list so that pointer strings are never mistaken for content.
         let texts: Value = leaves.values().cloned().collect();
         let decision = self.guard.inspect(session, &texts, channel, trusted, Some(step))?;
@@ -327,6 +411,20 @@ impl Guardian {
         self.guard.record(session, &d, step)?;
         Ok(d)
     }
+}
+
+fn text_field(payload: &Value, field: &str) -> Result<(), RpcError> {
+    if payload[field].is_string() { Ok(()) } else { Err(invalid(format!("{field} must be a string"))) }
+}
+
+fn one_of(payload: &Value, field: &str, values: &[&str]) -> Result<(), RpcError> {
+    let known = payload[field].as_str().is_some_and(|v| values.contains(&v));
+    if known { Ok(()) } else { Err(invalid(format!("{field} must be one of {}", values.join(", ")))) }
+}
+
+fn step_ids(payload: &Value, field: &str) -> Result<(), RpcError> {
+    let ids = payload[field].as_array().is_some_and(|ids| !ids.is_empty() && ids.iter().all(Value::is_string));
+    if ids { Ok(()) } else { Err(invalid(format!("{field} must list at least one step"))) }
 }
 
 /// Object keys, and strings that are not among the inspected leaves.

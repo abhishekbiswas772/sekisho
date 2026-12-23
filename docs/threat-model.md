@@ -47,13 +47,19 @@ influence the text of a finding and so Jev's answer; the worst result is a wrong
 ## ACS coverage
 
 The Guardian implements the ACS v0.1.0 handshake, signing (HMAC-SHA256), replay protection, audit chain, and these hooks:
-`sessionStart`, `agentTrigger`, `userMessage`, `agentResponse`, `knowledgeRetrieval`, `memoryContextRetrieval`, `memoryStore`,
-`toolCallRequest`, `toolCallResult`, `skillRegister`, `skillLoad`, `subagentStart`, `sessionEnd`, `system/ping`.
+`sessionStart`, `turnStart`, `turnEnd`, `agentTrigger`, `userMessage`, `agentResponse`, `knowledgeRetrieval`, `memoryContextRetrieval`,
+`memoryStore`, `toolCallRequest`, `toolCallResult`, `skillRegister`, `skillLoad`, `skillUnload`, `subagentStart`, `subagentStop`,
+`preCompact`, `postCompact`, `sessionEnd`, `system/ping`.
+
+Taint and sensitivity belong to the session, so compaction does not clear them, however clean the summary looks. ACS allows no refusal of
+`postCompact`, so a summary that would be withheld is replaced. `turnEnd` and `subagentStop` can only be recorded: a threat in their summary
+taints the session and is named in the answer. A subagent that stops passes its own taint and sensitivity to the parent, and one that this
+Guardian does not know counts as tainted.
 
 Tests validate its messages against the published schemas and signing vectors. There is no official conformance suite yet, so this is
-not a conformance claim. Known differences from ACS-Core: it never answers `defer`; it does not serve `turnStart`, `turnEnd`, `preCompact`,
-`postCompact`, `subagentStop` or `skillUnload`; the client supplies a skill's digest, so a dishonest client can claim any; and `protocols/MCP/*` is not served because
-the MCP proxy covers that path.
+not a conformance claim. Known differences from ACS-Core: it never answers `defer`; it allows every `turnStart` and `preCompact`; it does not
+compare the chain hashes in `postCompact` with its own; the client supplies a skill's digest, so a dishonest client can claim any; and
+`protocols/MCP/*` is not served because the MCP proxy covers that path.
 
 A skill's digest is the SHA-256 of the RFC 8785 JSON object that maps each package path to its file hash. It is the `package_hash` in
 `sekisho scan skills --format json`.
