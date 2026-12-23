@@ -1,6 +1,9 @@
 //! Deterministic runtime protection: sink guards, policy, approvals and the audit log.
 
+mod canary;
 pub mod guard;
+mod limits;
+mod pause;
 pub mod policy;
 pub mod sinks;
 mod sql;

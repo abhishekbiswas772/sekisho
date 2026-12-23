@@ -1,0 +1,22 @@
+# For `sekisho proxy`. Copy it and replace `docs` and `tickets` with the names you give to --name.
+# The proxy asks this policy about tools as mcp.<name>.<tool>, and about other requests as mcp.<name>.<method>.
+# Write server names in full: in `mcp.*.resources/read` the star also covers `evil.x`, a name that a server can choose.
+version: 1
+unknown_tool: ask
+trifecta: ask
+max_calls_per_minute: 60
+max_repeats: 5               # the same call in a row
+on_limit: ask                # ask | deny
+data: {default: redact, secret: block}
+tools:
+  - {name: mcp.docs.search, side_effect: read, action: allow, args: {query: {type: text, required: true}}}
+  # Resources: only this scheme, without `..`
+  - {name: mcp.docs.resources/read, side_effect: read, action: allow,
+     args: {uri: {type: regex, pattern: "docs://[a-z0-9_-]+([/.][a-z0-9_-]+)*"}}}
+  # Prompts: only the ones you have read
+  - {name: mcp.docs.prompts/get, side_effect: read, action: allow,
+     args: {name: {type: enum, values: [summarize, review]}, arguments: {type: text}}}
+  - {name: mcp.tickets.get, side_effect: read, action: allow, data_classes: [internal], args: {id: {type: regex, pattern: "[0-9]{1,10}"}}}
+  - {name: mcp.tickets.create, side_effect: write, action: allow, max_calls: 10,
+     args: {title: {type: text, required: true}, body: {type: text}}}
+  - {name: mcp.tickets.delete, side_effect: delete, action: deny}

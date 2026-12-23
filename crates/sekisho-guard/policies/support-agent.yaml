@@ -1,0 +1,25 @@
+# For an agent that answers support tickets. Copy it and edit the tools; the names are examples.
+# A ticket is written by a stranger. After one is read together with customer data, every change needs a person.
+version: 1
+unknown_tool: ask
+trifecta: ask
+max_steps: 100               # tool calls per session
+max_calls_per_minute: 30
+max_repeats: 5               # the same call in a row
+on_limit: ask                # ask | deny
+data: {default: redact, secret: block}
+tools:
+  - {name: kb.search, side_effect: read, action: allow, output: internal, args: {query: {type: text, required: true}}}
+  - {name: ticket.read, side_effect: read, action: allow, args: {ticket: {type: regex, pattern: "T-[0-9]{1,10}"}}}
+  - {name: customer.lookup, side_effect: read, action: allow, output: internal, data_classes: [pii],
+     args: {customer: {type: regex, pattern: "C-[0-9]{1,10}"}}}
+  - {name: ticket.note, side_effect: write, action: allow,
+     args: {ticket: {type: regex, pattern: "T-[0-9]{1,10}"}, text: {type: text, required: true}}}
+  - {name: ticket.set_status, side_effect: write, action: allow,
+     args: {ticket: {type: regex, pattern: "T-[0-9]{1,10}"}, status: {type: enum, values: [open, waiting, solved]}}}
+  # The tool looks up the address from the ticket, so the model cannot choose who gets the text.
+  - {name: ticket.reply, side_effect: external_comm, action: ask,
+     args: {ticket: {type: regex, pattern: "T-[0-9]{1,10}"}, text: {type: text, required: true}}}
+  - {name: refund.create, side_effect: financial, action: ask, max_calls: 3, budget: {arg: amount, max: 200},
+     args: {ticket: {type: regex, pattern: "T-[0-9]{1,10}"}, amount: {type: text, required: true}}}
+  - {name: customer.delete, side_effect: delete, action: deny}

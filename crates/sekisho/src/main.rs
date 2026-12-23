@@ -3,6 +3,7 @@
 mod acs;
 mod evals;
 mod hook;
+mod limit;
 mod mcp;
 mod triage;
 mod update;
@@ -62,7 +63,7 @@ enum Command {
     },
     /// Claude Code hook; reads one event on stdin
     Hook {
-        /// Policy file, or a built-in name: starter, coding-agent
+        /// Policy file, or a built-in name: starter, coding-agent, support-agent, data-analyst, mcp-client
         #[arg(long, default_value = "coding-agent")]
         policy: String,
         #[arg(long, default_value = "~/.sekisho")]
@@ -95,16 +96,25 @@ enum Command {
         #[arg(last = true, required = true)]
         server: Vec<String>,
     },
-    /// Stop every tool call that uses this state directory, at once, until `sekisho resume`
+    /// Stop every tool call that uses this state directory, at once, until `sekisho resume`. Pauses add up
     Pause {
+        /// Stop only tools with this name; `*` matches any characters
+        #[arg(long, value_name = "GLOB")]
+        tool: Option<String>,
+        /// End by itself after this time, such as 10m or 2h
+        #[arg(long = "for", value_name = "TIME", value_parser = limit::duration)]
+        seconds: Option<u64>,
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
     },
-    /// End a pause. Needs an interactive terminal
+    /// End all pauses. Needs an interactive terminal
     Resume {
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
     },
+    /// Markers to plant in private data; a call that carries one is denied
+    #[command(subcommand)]
+    Canary(CanaryCommand),
     /// List waiting approvals, or resolve one
     Approvals {
         #[command(subcommand)]
@@ -202,6 +212,15 @@ enum PolicyCommand {
 }
 
 #[derive(Subcommand)]
+enum CanaryCommand {
+    /// Print a new marker
+    New {
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum ApprovalsCommand {
     List {
         #[command(flatten)]
@@ -232,7 +251,7 @@ enum AuditCommand {
 
 #[derive(Args)]
 struct Runtime {
-    /// Policy file, or a built-in name: starter, coding-agent
+    /// Policy file, or a built-in name: starter, coding-agent, support-agent, data-analyst, mcp-client
     #[arg(long, default_value = "starter")]
     policy: String,
     /// Directory for keys, approvals and the audit log
@@ -578,12 +597,8 @@ fn run(command: Command) -> Result<i32> {
         Command::Proxy { runtime, name, pins, session, pin, env, server } => {
             mcp::run_proxy(mcp::Proxy::new(runtime.open()?, &name, &pins, pin, session.as_deref())?, &server, &env)
         }
-        Command::Pause { state } => {
-            let file = open("starter", &state)?.pause_file();
-            write_plain(&file, "")?;
-            println!("paused: every tool call that uses {} is denied until `sekisho resume`", file.parent().unwrap_or(&file).display());
-            Ok(0)
-        }
+        Command::Pause { tool, seconds, state } => limit::pause(&open("starter", &state)?, tool.as_deref(), seconds),
+        Command::Canary(CanaryCommand::New { state }) => limit::canary(&open("starter", &state)?),
         Command::Resume { state } => {
             // An agent must not be able to lift the pause by running this itself.
             ensure!(std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), "resume needs an interactive terminal");

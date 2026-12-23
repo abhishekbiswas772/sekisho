@@ -1,0 +1,16 @@
+# For an agent that queries a warehouse and writes reports. Copy it and edit the tables, folders and addresses.
+version: 1
+unknown_tool: ask
+trifecta: ask
+max_steps: 200               # tool calls per session
+max_repeats: 5               # the same call in a row
+on_limit: ask                # ask | deny
+data: {default: redact, secret: block}
+tools:
+  - {name: warehouse.query, side_effect: read, action: allow, output: internal, data_classes: [financial],
+     args: {sql: {type: sql, dialect: postgres, tables: [orders, products, sales.daily]}}}
+  - {name: file.read, side_effect: read, action: allow, args: {path: {type: path, root: ./data}}}
+  - {name: report.write, side_effect: write, action: allow, args: {path: {type: path, root: ./reports}, content: {type: text, required: true}}}
+  - {name: report.send, side_effect: external_comm, action: ask, irreversible: true, max_calls: 5,
+     args: {to: {type: email, allow: ["@example.com"]}, path: {type: path, root: ./reports}}, allow_data: [email]}
+  - {name: python.run, side_effect: execute, action: ask, args: {code: {type: text, required: true}}}

@@ -2,8 +2,10 @@
 //!
 //! State lives in one SQLite file, so separate processes (hook calls, CLI, server) share it.
 
-use crate::policy::{Decision, Disposition, Policy, State};
-use crate::value::{map_all, too_deep};
+use crate::canary::{self, Search};
+use crate::limits;
+use crate::policy::{Decision, Disposition, Policy, SideEffect, State};
+use crate::value::{map_all, strings, too_deep};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sekisho_core::Severity;
 use sekisho_core::canon::{entry_hash, jcs, keyed_hash};
@@ -49,7 +51,7 @@ pub enum GuardError {
     State(String),
 }
 
-type Result<T> = std::result::Result<T, GuardError>;
+pub(crate) type Result<T> = std::result::Result<T, GuardError>;
 
 /// Names the protocol step that an audit entry belongs to.
 #[derive(Clone, Debug)]
@@ -95,7 +97,7 @@ struct Session {
 pub struct Guard {
     policy: Policy,
     dir: PathBuf,
-    key: [u8; 32],
+    pub(crate) key: [u8; 32],
     db: Mutex<Connection>,
 }
 
@@ -116,7 +118,11 @@ impl Guard {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            match db.execute_batch(&format!("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; BEGIN IMMEDIATE; {SCHEMA} COMMIT;")) {
+            match db.execute_batch(&format!(
+                "PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; BEGIN IMMEDIATE; {SCHEMA} {} {} COMMIT;",
+                limits::SCHEMA,
+                canary::SCHEMA
+            )) {
                 Err(e) if attempt < 100 && e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => std::thread::sleep(Duration::from_millis(20)),
                 other => break other?,
             }
@@ -128,16 +134,11 @@ impl Guard {
         &self.policy
     }
 
-    /// While this file exists, every tool call is denied.
-    pub fn pause_file(&self) -> PathBuf {
-        self.dir.join("paused")
-    }
-
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    fn db(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> MutexGuard<'_, Connection> {
         // A panic elsewhere rolled its transaction back, so the connection is still sound.
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -213,9 +214,13 @@ impl Guard {
             d.signals.extend(one.signals);
             one.value.as_str().unwrap_or_default().to_string()
         });
+        let canary = self.find_canary(&strings(content))? == Search::Found;
+        if canary {
+            d.reasons.push("canary_seen: this content holds a planted canary token, so the session counts as sensitive".into());
+        }
         let hot = d.disposition == Disposition::Deny || d.signals.iter().any(|s| s.is_threat() && s.severity >= Severity::Medium);
         let tainted = (channel.untrusted() && !trusted) || (hot && channel != Channel::UserMessage);
-        let sensitive = d.signals.iter().any(|s| self.policy.sensitive(s));
+        let sensitive = canary || d.signals.iter().any(|s| self.policy.sensitive(s));
         let mut rules: Vec<_> = d.signals.iter().map(|s| s.rule).collect();
         rules.sort_unstable();
         rules.dedup();
@@ -235,27 +240,42 @@ impl Guard {
     /// With `approvals` false an `ask` is left to the caller's own prompt and no approval is stored or used.
     /// The answer is never reported back, so such a call counts as run: against `max_calls`, and for taint and sensitivity.
     pub fn authorize(&self, session: &str, tool: &str, args: &Map<String, Value>, approvals: bool, step: Option<Step>) -> Result<Decision> {
+        let texts: Vec<_> = args.keys().map(String::as_str).chain(args.values().flat_map(strings)).collect();
+        let canary = self.find_canary(&texts)?;
         self.write(|tx| {
             let s = self.session(tx, session)?;
+            let profile = self.policy.tool(tool);
             let calls: Option<i64> = tx.query_row("SELECT n FROM calls WHERE session=? AND tool=?", [session, tool], |r| r.get(0)).optional()?;
             let calls = u64::try_from(calls.unwrap_or(0)).unwrap_or(u64::MAX);
             let ceiling =
                 s.ceiling.map(|c| serde_json::from_str(&c).map_err(|_| GuardError::State("stored capability ceiling is damaged".into()))).transpose()?;
-            let mut d = self.policy.evaluate(tool, args, &State { tainted: s.tainted, sensitive: s.sensitive, calls, ceiling });
-            // A folder that cannot be read counts as paused.
-            if self.pause_file().try_exists().unwrap_or(true) {
-                d.tighten(Disposition::Deny, "paused: a person stopped all tool calls; `sekisho resume` allows them again");
+            // The policy's name, not the tool's: names that share a glob share its budget.
+            let spent = limits::spent(tx, session, &profile.name)?;
+            let mut d = self.policy.evaluate(tool, args, &State { tainted: s.tainted, sensitive: s.sensitive, calls, spent, ceiling });
+            if let Some(why) = self.paused(tool)? {
+                d.tighten(Disposition::Deny, why);
+            }
+            match canary {
+                Search::Found if profile.side_effect != SideEffect::Read => {
+                    d.tighten(Disposition::Deny, "canary_leak: the arguments hold a planted canary token, so private data is about to leave");
+                }
+                Search::Incomplete if profile.side_effect != SideEffect::Read => {
+                    d.tighten(Disposition::Ask, "incomplete: the arguments have too many encoded parts to look for canary tokens");
+                }
+                _ => {}
             }
             if s.ended {
                 d.tighten(Disposition::Deny, "session_ended: this session is closed");
             }
-            let profile = self.policy.tool(tool);
             // As text: canonical JSON would give two large integers the same form.
             let exact = d.value.to_string();
             let action = json!({"session": session, "agent": s.agent, "intent": s.intent, "tool": tool, "args": exact,
                 "side_effect": profile.side_effect, "policy": self.policy.version()});
+            let action = keyed_hash(&self.key, "action", &action);
+            let now = now()?;
+            self.policy.limits.check(tx, session, &action, now, &mut d)?;
             // The second half covers what a person is told, so an approval given before a new reason arose does not fit.
-            let hash = format!("{}.{}", keyed_hash(&self.key, "action", &action), keyed_hash(&self.key, "reasons", &json!(d.reasons)));
+            let hash = format!("{action}.{}", keyed_hash(&self.key, "reasons", &json!(d.reasons)));
             d.action_hash = Some(hash.clone());
             if d.disposition == Disposition::Ask && approvals {
                 let changed = d.value.as_object() != Some(args);
@@ -263,8 +283,15 @@ impl Guard {
             }
             if d.allowed() || (d.disposition == Disposition::Ask && !approvals) {
                 tx.execute("INSERT INTO calls VALUES(?,?,1) ON CONFLICT DO UPDATE SET n=n+1", [session, tool])?;
+                self.policy.limits.count(tx, session, &action, now)?;
+                if let Some(amount) = profile.budget.as_ref().and_then(|b| b.amount(&d.value)) {
+                    limits::add_spent(tx, session, &profile.name, amount)?;
+                }
                 let (tainted, sensitive) = (profile.taints(&d.value), !profile.data_classes.is_empty());
                 tx.execute("UPDATE sessions SET tainted=max(tainted,?), sensitive=max(sensitive,?) WHERE id=?", params![tainted, sensitive, session])?;
+            }
+            if canary == Search::Found {
+                tx.execute("UPDATE sessions SET sensitive=1 WHERE id=?", [session])?;
             }
             let detail = json!({"tool": label(tool), "action_hash": hash, "decision": d.disposition, "codes": codes(&d),
                 "approval": d.approval_id, "policy": self.policy.version()});
@@ -468,7 +495,7 @@ impl Guard {
     }
 }
 
-fn now() -> Result<f64> {
+pub(crate) fn now() -> Result<f64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| GuardError::State("the clock is before 1970".into()))?.as_secs_f64())
 }
 
