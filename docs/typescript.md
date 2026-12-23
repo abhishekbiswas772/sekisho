@@ -45,7 +45,8 @@ Each one is listed as an "info" finding, which does not fail the scan.
 A file can be made to look minified on purpose, so use `--no-skip` in a gate for code you do not trust. It reads these files too.
 
 A file that does not parse, is too large, is nested too deeply or keeps the parser busy for more than 20 seconds gives an
-"incomplete" finding. With no worse finding, the scan then ends with exit code 3.
+"incomplete" finding. So does code whose calls are too tangled to follow to the end: the source of `npm` itself is one example,
+although it calls no model. With no worse finding, the scan then ends with exit code 3.
 
 ## Accepting a finding
 
