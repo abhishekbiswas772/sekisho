@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Limits, pauses, canary tokens and policy packs · Sekisho</title>
+<meta name="description" content="Sekisho documentation: session limits, the stop switch, canary tokens and ready-made policies.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/limits.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Limits, pauses, canary tokens and policy packs</h1>
+<p>Session limits, the stop switch, canary tokens and ready-made policies.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="agents.html">Coding agents</a><a href="limits.html" aria-current="page">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<p>All of this is optional. Each part can only make a decision stricter.</p>
+</section>
+<section>
+<h2 id="session-limits">Session limits</h2>
+<p>Top-level keys of a policy. Leave a key out for no limit.</p>
+<div class="table-wrap"><table><thead><tr><th>Key</th><th>Meaning</th></tr></thead><tbody><tr><td><code>max_steps</code></td><td>Tool calls in one session</td></tr><tr><td><code>max_calls_per_minute</code></td><td>Tool calls in one session within the last 60 seconds</td></tr><tr><td><code>max_repeats</code></td><td>How often the same tool may run with the same arguments in a row. The next identical call is over the limit</td></tr><tr><td><code>on_limit</code></td><td><code>ask</code> (default) or <code>deny</code>: the decision for a call over one of these limits, or over a spending budget</td></tr></tbody></table></div>
+<pre><code class="language-yaml">version: 1
+max_steps: 200
+max_calls_per_minute: 30
+max_repeats: 5
+on_limit: ask</code></pre>
+<p>With <code>ask</code>, a person can let one more call through. The next one asks again.</p>
+<p>Only calls that ran count. A denied call, or a request that waits for an answer, does not. In the Claude Code hook a call that you are asked about counts even if you refuse it, because the hook does not learn your answer.</p>
+<h3 id="spending">Spending</h3>
+<p>A tool can have a budget on one numeric argument, summed over the session:</p>
+<pre><code class="language-yaml">tools:
+  - name: pay.transfer
+    side_effect: financial
+    action: allow
+    budget: {arg: amount, max: 500}</code></pre>
+<p>The amount must be a JSON number from 0 up, with at most 6 decimals. A string, a negative number, a missing amount, or a sum that is too large to store is denied, whatever <code>on_limit</code> says. Tools that match one glob, such as <code>pay.*</code>, share one budget. If the tool also has <code>args</code>, list the amount there, for example as <code>amount: {type: text}</code>.</p>
+<p>The budget covers one argument. It does not know currencies, quantities or fees.</p>
+<h3 id="what-limits-do-not-do">What limits do not do</h3>
+<ul><li>They are per session. A client that starts a new session starts from zero.</li><li>A loop that changes its arguments a little each time is not seen by <code>max_repeats</code>. <code>max_steps</code> still stops it.</li><li>An amount counts once the call is allowed, even if the tool then fails.</li></ul>
+</section>
+<section>
+<h2 id="pause">Pause</h2>
+<pre><code class="language-sh">sekisho pause                          # everything, until you resume
+sekisho pause --for 10m                # everything, for ten minutes
+sekisho pause --tool &#x27;mcp__github__*&#x27;  # some tools
+sekisho pause --tool Bash --for 2h
+sekisho resume                         # ends all pauses; needs a terminal</code></pre>
+<p><code>--for</code> takes seconds, minutes, hours or days: <code>90s</code>, <code>10m</code>, <code>2h</code>, <code>1d</code>. <code>--tool</code> takes the name as the policy sees it: <code>Bash</code> or <code>mcp__github__create_issue</code> in Claude Code, <code>mcp.github.create_issue</code> behind <code>sekisho proxy</code>.</p>
+<p>Pauses add up. A later one never shortens an earlier one. If the pause file is damaged or cannot be read, everything is paused until you resume.</p>
+<p>A timed pause follows the computer's clock: setting the clock forward ends it early. A pause of one tool does not stop another tool that can do the same thing. Sekisho 0.2 treats every pause as a pause of everything, without an end.</p>
+</section>
+<section>
+<h2 id="canary-tokens">Canary tokens</h2>
+<p>A canary token is a random marker that means nothing. Plant it in private data. If it turns up in a tool call, that data is on its way out.</p>
+<pre><code class="language-sh">sekisho canary new</code></pre>
+<p>Put the printed marker where an agent would copy it along with the data: an extra row in a customer table, an id in a private document. It is 32 hex digits and looks like any other id. Use the same state directory (<code>--state</code>) as the guard that should notice it.</p>
+<ul><li>In the arguments of any tool whose <code>side_effect</code> is not <code>read</code>, the call is denied with <code>canary_leak</code>, and the audit log records it. No approval can override this.</li><li>In content that is inspected, or in the arguments of a <code>read</code> tool, the session counts as sensitive. After untrusted content, every consequential action then needs a person.</li></ul>
+<p>The marker is also found in upper case, inside longer text, split by spaces or punctuation or over neighbouring arguments, and in base64, hex or URL encoding, up to three layers deep.</p>
+<p>Only a keyed hash of the marker is stored, so Sekisho cannot show it again. To drop all markers, run <code>sqlite3 ~/.sekisho/state.sqlite &#x27;DELETE FROM canaries&#x27;</code>. If the <code>key</code> file is replaced, old markers are no longer found.</p>
+<p>What it does not do:</p>
+<ul><li>It sees only what is in the arguments. <code>curl -d @customers.csv</code> sends the file without showing its content.</li><li>Data that is summarised, encrypted, compressed, reversed or copied without the marker is not noticed.</li><li>The reason is shown to the agent, so a fooled agent learns that a marker exists and can try another form.</li><li>A shell tool that only prints the marker is stopped too, because <code>execute</code> is not <code>read</code>.</li></ul>
+</section>
+<section>
+<h2 id="policy-packs">Policy packs</h2>
+<p>Built-in policies to start from, next to <code>starter</code> and <code>coding-agent</code>. The tool names are examples: copy the file from <code>crates/sekisho-guard/policies/</code>, put in your own names, and use the copy.</p>
+<div class="table-wrap"><table><thead><tr><th>Name</th><th>For</th><th>Shows</th></tr></thead><tbody><tr><td><code>support-agent</code></td><td>Answering tickets</td><td>Ids by pattern, replies only by ticket number, a refund budget</td></tr><tr><td><code>data-analyst</code></td><td>Queries and reports</td><td>Read-only SQL on listed tables, one folder to read and one to write</td></tr><tr><td><code>mcp-client</code></td><td><code>sekisho proxy</code></td><td><code>mcp.&lt;name&gt;.resources/read</code> and <code>mcp.&lt;name&gt;.prompts/get</code> with checked arguments</td></tr></tbody></table></div>
+<pre><code class="language-sh">sekisho policy validate support-agent
+sekisho policy test support-agent benchmarks/packs/support-agent.yaml</code></pre>
+<p>The files in <code>benchmarks/packs/</code> are scenarios to copy along with the policy. A built-in name wins over a file of the same name in the current folder; write <code>./support-agent</code> to mean the file.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

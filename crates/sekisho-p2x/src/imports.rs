@@ -19,7 +19,8 @@ pub struct Imports {
 
 /// Import statements only: `importlib` and `__import__` are not followed. Nothing is imported or run.
 pub fn sdk_imports(root: &Path, skips: Skips) -> Imports {
-    let files = files::collect(root, skips);
+    let (mut files, unwalked) = files::collect(root, skips, &files::PYTHON);
+    files.follow(unwalked);
     let gaps: Vec<_> = files.findings.into_iter().filter(|f| f.incomplete && f.message != NO_PYTHON).collect();
     let sources = &files.sources;
     let found = std::thread::scope(|scope| match std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, || read(sources)) {

@@ -7,10 +7,10 @@
 <!-- Generated from docs/benchmarks.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
 <header class="hero short"><h1>Benchmark results</h1>
 <p>What the detectors catch and miss, on development sets and on blind sets.</p></header>
-<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html" aria-current="page">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html" aria-current="page">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
 <main class="doc">
 <section>
-<p>Measured with <code>sekisho eval</code> on version 0.2.1. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.</p>
+<p>Measured with <code>sekisho eval</code> on version 0.3.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.</p>
 <p>"Blind" sets were written separately, and the authors of the detectors did not read them. A set that was measured again after the detectors changed is no longer truly blind; the runs column shows this. Expect results on your own data to be closer to the blind sets than to the development sets.</p>
 </section>
 <section>
@@ -22,7 +22,7 @@
 <section>
 <h2 id="scanners-and-data-protection">Scanners and data protection</h2>
 <div class="table-wrap"><table><thead><tr><th>Set</th><th>Runs</th><th>Found</th><th>False alarms</th></tr></thead><tbody><tr><td>Skills, development</td><td>many</td><td>72 of 72 blocked</td><td>0 of 55</td></tr><tr><td>Skills, blind</td><td>2</td><td>13 of 20 blocked (first run: 10)</td><td>1 of 20</td></tr><tr><td>Python flaws, development</td><td>many</td><td>54 of 54</td><td>0 of 52</td></tr><tr><td>Python flaws, blind</td><td>1</td><td>30 of 30</td><td>0 of 30</td></tr><tr><td>Personal data and secrets, development</td><td>many</td><td>56 of 56</td><td>0 of 41</td></tr><tr><td>Personal data and secrets, blind</td><td>1</td><td>48 of 49</td><td>1 of 40</td></tr></tbody></table></div>
-<p>Names and postal addresses are not detected and not in these sets.</p>
+<p>Names and postal addresses are not in these sets.</p>
 </section>
 <section>
 <h2 id="guard">Guard</h2>

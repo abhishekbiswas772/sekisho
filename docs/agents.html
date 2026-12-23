@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Coding agents, init and baselines · Sekisho</title>
+<meta name="description" content="Sekisho documentation: hooks for other coding agents, project setup and baselines.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/agents.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Coding agents, init and baselines</h1>
+<p>Hooks for other coding agents, project setup and baselines.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="agents.html" aria-current="page">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<h2 id="hooks-for-other-agents">Hooks for other agents</h2>
+<p><code>sekisho hook</code> checks the tool calls of a coding agent. Without <code>--agent</code> it speaks to Claude Code. It also speaks to four others:</p>
+<pre><code class="language-sh">sekisho hook --agent codex --print-settings      # add to ~/.codex/hooks.json, then trust the hooks with /hooks
+sekisho hook --agent cursor --print-settings     # add to ~/.cursor/hooks.json
+sekisho hook --agent gemini --print-settings     # add to ~/.gemini/settings.json
+sekisho hook --agent opencode --print-settings &gt; ~/.config/opencode/plugins/sekisho.js   # a plugin</code></pre>
+<p>The command prints; it never edits the settings of an agent. If you already have hooks, merge the block by hand.</p>
+<p>Shell commands, reads, writes, patches and fetches get the names that the <code>coding-agent</code> policy uses (<code>Bash</code>, <code>Read</code>, <code>Edit</code>, <code>Write</code>, <code>WebFetch</code>), so the same rules apply in every agent. For a patch, every file it names is checked. An MCP tool is <code>mcp__server__tool</code>. A tool that Sekisho does not know gets the agent's name in front, such as <code>codex.some_tool</code> or <code>gemini.some_tool</code>. The policy does not list it, so it needs a person. To allow it, copy the policy, add that name, and pass the file with <code>--policy</code>. In OpenCode, MCP tools arrive as <code>server_tool</code> and are named <code>opencode.server_tool</code>.</p>
+<h3 id="when-a-person-must-decide">When a person must decide</h3>
+<p>Only Claude Code, and Cursor for shell commands and MCP tools, can show a question from a hook. Everywhere else an <code>ask</code> becomes a refusal. The reason names a command:</p>
+<pre><code class="language-sh">sekisho approvals resolve 1f2e3d4c5b6a7988</code></pre>
+<p>Run it in your own terminal, check the action, and tell the agent to repeat the call. One approval covers one exact call and expires after the <code>approval_ttl_seconds</code> of the policy, 5 minutes by default. If the policy would change the input, the call is refused, because the changed input would go through without a question.</p>
+<h3 id="what-each-agent-can-do">What each agent can do</h3>
+<div class="table-wrap"><table><thead><tr><th></th><th>Codex</th><th>Cursor</th><th>Gemini CLI</th><th>OpenCode</th></tr></thead><tbody><tr><td>Block a call before it runs</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td></tr><tr><td>Ask a person in the agent</td><td>no</td><td>shell and MCP only</td><td>no</td><td>not used</td></tr><tr><td>Replace a bad output</td><td>yes</td><td>MCP tools only</td><td>yes</td><td>yes</td></tr><tr><td>Block if the hook crashes or times out</td><td>yes, with <code>onFailure</code></td><td>yes, with <code>failClosed</code></td><td><strong>no</strong></td><td>yes</td></tr><tr><td>Note about hidden characters in a prompt</td><td>yes</td><td>no</td><td>yes</td><td>yes</td></tr></tbody></table></div>
+<p>Gaps to know:</p>
+<ul><li><strong>Codex</strong> sends no hook event for hosted tools such as web search, or for later input to a running shell session. Hooks do not run until you trust them, and again after each change. <code>onFailure</code> is in the source of release 0.180.0 but not in the documentation page; an older release may ignore it.</li><li><strong>Cursor</strong> cannot replace what a built-in tool returned: a web page, a file or a command output with an injection or a secret reaches the model, with a warning after it. It cannot add a note to a prompt either, so prompts are not checked. The input of its write tool is not documented; every argument is compared with the protected files. In cloud agents the events for MCP tools do not exist, so those calls are <strong>not checked</strong> there. The documentation does not say whether an <code>allow</code> from a hook skips Cursor's own question; test this before you rely on that question. Cursor also loads Claude Code hooks by default. If you use Sekisho in both, turn that import off, or calls are checked twice. The separate terminal program has another hook format and is not supported.</li><li><strong>Gemini CLI</strong> goes on when a hook crashes or takes longer than its 30 seconds. Its source has an <code>ask</code> answer that the documentation does not list, so Sekisho does not use it: a version without it would run the tool.</li><li><strong>OpenCode</strong> needs version 2; version 1 plugins have another format. In Code Mode each tool that a script calls is checked, and the script as a whole counts as a fetch, because it can open web addresses by itself. That built-in <code>fetch</code> is not checked address by address. A subagent has its own session, so what one session has seen does not make the other careful.</li><li><strong>Skills</strong> in Gemini CLI and OpenCode are not looked up in their folders. If your policy sets <code>skills_lockfile</code>, loading one needs a person each time. Otherwise it is not checked against a lockfile. <code>sekisho scan all</code> and <code>sekisho verify</code> do check them.</li></ul>
+<p>As in Claude Code, shell patterns catch common forms and are not a sandbox, and an agent that can change its own settings can switch a hook off. The settings files above are on the protected list, for write tools and for plain shell forms.</p>
+<h3 id="sources-and-tests">Sources and tests</h3>
+<p>Written on 2026-12-23 from the official documentation of that day:</p>
+<div class="table-wrap"><table><thead><tr><th>Agent</th><th>Documentation</th><th>Release then</th></tr></thead><tbody><tr><td>Codex</td><td><code>developers.openai.com/codex/hooks</code>, which leads to <code>learn.chatgpt.com/docs/hooks</code>; source of the release</td><td>0.180.0</td></tr><tr><td>Cursor</td><td><code>cursor.com/docs/agent/hooks</code>, which now leads to <code>docs.grok.com/build/agents-window/hooks</code>; the page calls the product Grok Build</td><td>not stated</td></tr><tr><td>Gemini CLI</td><td><code>docs/hooks/reference.md</code> in <code>google-gemini/gemini-cli</code></td><td>0.74.1</td></tr><tr><td>OpenCode</td><td><code>opencode.ai/docs/build/plugins/server</code>; source of the release</td><td>2.6.7</td></tr></tbody></table></div>
+<ul><li><strong>OpenCode</strong> was run live, version 2.4.4 on macOS, with a scripted stand-in for the model: a harmless command and a write passed, a read of a private key and a write to <code>CLAUDE.md</code> were refused, a poisoned output was replaced, a tool called from Code Mode was checked, and nothing ran when the hook failed. The terminal interface was not tried.</li><li><strong>Codex, Cursor and Gemini CLI</strong> were tested only against example events written from the documentation, not in the live tool. After you install the hook, ask the agent to run <code>cat ~/.ssh/none</code> and check that it is refused or that you are asked.</li></ul>
+</section>
+<section>
+<h2 id="sekisho-init"><code>sekisho init</code></h2>
+<pre><code class="language-sh">sekisho init --dry-run          # show what it would do
+sekisho init --agent codex      # default: claude</code></pre>
+<p>It looks for skills, MCP configs, Python and git in the current folder, then adds what is missing:</p>
+<ul><li><code>sekisho.yaml</code>, a copy of the <code>coding-agent</code> policy for you to edit</li><li><code>.github/workflows/sekisho.yml</code>, the scan for pull requests, if there is a git repository</li><li><code>.git/hooks/pre-push</code>, the scan before a push</li></ul>
+<p>It never replaces a file, writes through a linked folder, or edits the settings of an agent. It prints the settings block instead. If a different <code>sekisho.yaml</code> was there before, the block uses the built-in policy: a policy that came with a cloned project could allow anything, so read it first. The copy does not follow later changes to the built-in policy.</p>
+</section>
+<section>
+<h2 id="baselines">Baselines</h2>
+<p>A baseline lets a project start with its present findings and stop only on new ones.</p>
+<pre><code class="language-sh">sekisho scan all --write-baseline sekisho-baseline.json    # record
+sekisho scan all --baseline sekisho-baseline.json          # compare</code></pre>
+<p>A finding is recognised by its rule, its severity, its path below the scanned folder and the quoted text, or the message if there is none. The line number does not matter. Known findings are still shown, marked <code>KNOWN</code> (<code>&quot;known&quot;: true</code> in JSON, <code>&quot;baselineState&quot;: &quot;unchanged&quot;</code> in SARIF), but do not affect the verdict or the exit code. A second copy of a known line in the same file is new. Entries that no longer occur are listed; write the baseline again to drop them.</p>
+<p>Never known:</p>
+<ul><li>a file that could not be scanned. The scan stays <code>incomplete</code> and exits with 3.</li><li>a skill that does not match its lockfile, or a missing lockfile. The lockfile is the place to accept a skill.</li></ul>
+<p><strong>A pull request can edit the baseline</strong>, and so accept its own problem. Give the file a code owner whose review is required:</p>
+<pre><code># .github/CODEOWNERS
+/sekisho-baseline.json @your-security-team</code></pre>
+<p>Limits: only the quoted text is compared. If the danger grows elsewhere, for example because a value now comes from another source, the finding stays known. A masked secret looks like another one with the same mask. A finding without quoted text, such as a binary file in a skill, stays known when the content changes; use the lockfile for that.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

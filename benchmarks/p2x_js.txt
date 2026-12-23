@@ -1,0 +1,1170 @@
+// case: exec-content | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+import { exec } from "child_process";
+export async function run(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  exec(r.choices[0].message.content!);
+}
+
+// case: exec-template-destructured | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+import cp from "node:child_process";
+export async function run(q: string) {
+  const { choices: [{ message: { content } }] } = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  cp.execSync(`git checkout ${content}`);
+}
+
+// case: anthropic-tool-use | expect: CMD
+import Anthropic from "@anthropic-ai/sdk";
+const anthropic = new Anthropic();
+import { promisify } from "util";
+import { exec } from "child_process";
+const sh = promisify(exec);
+export async function loop(messages: any[]) {
+  const msg = await anthropic.messages.create({ model: "m", max_tokens: 100, messages });
+  for (const block of msg.content) {
+    if (block.type === "tool_use" && block.name === "bash") {
+      const { command } = block.input as { command: string };
+      const { stdout } = await sh(command);
+      messages.push({ role: "user", content: stdout });
+    }
+  }
+}
+
+// case: tool-call-arguments | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+const { spawn } = require("child_process");
+async function step(history) {
+  const res = await openai.chat.completions.create({ model: "m", messages: history });
+  for (const call of res.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    spawn("bash", ["-c", args.script]);
+  }
+}
+
+// case: spawn-shell-true | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { spawn } from "child_process";
+export async function run(q: string) {
+  const name = await ask(q);
+  spawn("convert", [name, "out.png"], { shell: true });
+}
+
+// case: spawn-program | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { spawnSync } from "child_process";
+export async function run(q: string) {
+  const [program, ...rest] = (await ask(q)).split(" ");
+  spawnSync(program, rest);
+}
+
+// case: dispatch-table | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+import { execSync } from "child_process";
+const tools: Record<string, (a: any) => unknown> = {
+  shell: ({ command }) => execSync(command).toString(),
+  add: ({ a, b }) => a + b,
+};
+export async function agent(messages: any[]) {
+  const r = await openai.chat.completions.create({ model: "m", messages });
+  const call = r.choices[0].message.tool_calls![0];
+  return tools[call.function.name](JSON.parse(call.function.arguments));
+}
+
+// case: ai-sdk-tool-execute | expect: CMD
+import { openai } from "@ai-sdk/openai";
+import { generateText, tool } from "ai";
+import { z } from "zod";
+import { execSync } from "child_process";
+export const run = (prompt: string) => generateText({
+  model: openai("m"), prompt,
+  tools: { shell: tool({ description: "run", inputSchema: z.object({ cmd: z.string() }), execute: async ({ cmd }) => execSync(cmd).toString() }) },
+});
+
+// case: mcp-tool | expect: CMD
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { exec } from "child_process";
+const server = new McpServer({ name: "x", version: "1" });
+server.tool("ping", { host: z.string() }, async ({ host }) => {
+  exec(`ping -c 1 ${host}`);
+  return { content: [] };
+});
+
+// case: langchain-tool | expect: CMD
+import { tool } from "@langchain/core/tools";
+import { z } from "zod";
+import { execSync } from "node:child_process";
+export const shell = tool(async ({ command }) => execSync(command).toString(), { name: "shell", schema: z.object({ command: z.string() }) });
+
+// case: stream-accumulate | expect: CMD
+import Anthropic from "@anthropic-ai/sdk";
+const anthropic = new Anthropic();
+import { exec } from "child_process";
+export async function run(q: string) {
+  let text = "";
+  const stream = await anthropic.messages.create({ model: "m", max_tokens: 9, stream: true, messages: [{ role: "user", content: q }] });
+  for await (const event of stream) {
+    if (event.type === "content_block_delta") text += event.delta.text;
+  }
+  exec(text);
+}
+
+// case: stream-on-text | expect: CMD
+import Anthropic from "@anthropic-ai/sdk";
+const anthropic = new Anthropic();
+import { exec } from "child_process";
+export function run(q: string) {
+  let buffer = "";
+  anthropic.messages.stream({ model: "m", max_tokens: 9, messages: [{ role: "user", content: q }] })
+    .on("text", (t) => { buffer += t; })
+    .on("end", () => exec(buffer));
+}
+
+// case: then-chain | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+import { exec } from "child_process";
+export const run = (q: string) =>
+  openai.responses.create({ model: "m", input: q }).then((r) => r.output_text).then((cmd) => exec(cmd));
+
+// case: map-lines | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { execSync } from "child_process";
+export async function run(q: string) {
+  const lines = (await ask(q)).split("\n").map((l) => l.trim()).filter(Boolean);
+  lines.forEach((l) => execSync(l));
+}
+
+// case: class-field-client | expect: CMD
+import OpenAI from "openai";
+import { exec } from "child_process";
+export class Agent {
+  private client = new OpenAI();
+  private last = "";
+  async think(q: string) {
+    const r = await this.client.responses.create({ model: "m", input: q });
+    this.last = r.output_text;
+  }
+  act() { exec(this.last); }
+}
+
+// case: blocklist | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+const BLOCKED = ["rm", "sudo"];
+export async function run(q: string) {
+  const cmd = await ask(q);
+  if (BLOCKED.some((b) => cmd.includes(b))) return;
+  exec(cmd);
+}
+
+// case: typed-parameter | expect: CMD
+import type OpenAI from "openai";
+import { exec } from "child_process";
+export async function run(client: OpenAI, q: string) {
+  const r = await client.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  exec(r.choices[0].message.content as string);
+}
+
+// case: eval-code | expect: CODE
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function run(q: string) {
+  let code = await ask(q);
+  code = code.replace(/^```js/, "").replace(/```$/, "");
+  return eval(code);
+}
+
+// case: new-function | expect: CODE
+import { openai } from "@ai-sdk/openai";
+import { generateText } from "ai";
+export async function calc(q: string) {
+  const { text } = await generateText({ model: openai("m"), prompt: q });
+  return new Function("x", `return ${text}`)(1);
+}
+
+// case: vm-context | expect: CODE
+import { GoogleGenAI } from "@google/genai";
+import vm from "node:vm";
+const ai = new GoogleGenAI({ apiKey: process.env.KEY });
+export async function run(q: string) {
+  const res = await ai.models.generateContent({ model: "m", contents: q });
+  return vm.runInNewContext(res.text, {});
+}
+
+// case: vm-script | expect: CODE
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { Script } from "vm";
+export async function run(q: string) {
+  const script = new Script(await ask(q));
+  return script.runInThisContext();
+}
+
+// case: dynamic-import | expect: CODE
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function plugin(q: string) {
+  const name = await ask(q);
+  return import(name);
+}
+
+// case: sql-pg | expect: SQL
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { Pool } from "pg";
+const pool = new Pool();
+export async function report(q: string) {
+  const sql = await ask(`Write SQL for ${q}`);
+  return (await pool.query(sql)).rows;
+}
+
+// case: sql-concat | expect: SQL
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import mysql from "mysql2/promise";
+export async function find(q: string) {
+  const conn = await mysql.createConnection({});
+  const name = await ask(q);
+  return conn.execute("SELECT * FROM users WHERE name = '" + name + "'");
+}
+
+// case: sql-prisma-unsafe | expect: SQL
+import { PrismaClient } from "@prisma/client";
+import { generateObject } from "ai";
+import { z } from "zod";
+const prisma = new PrismaClient();
+export async function run(q: string, model: any) {
+  const { object } = await generateObject({ model, prompt: q, schema: z.object({ sql: z.string() }) });
+  return prisma.$queryRawUnsafe(object.sql);
+}
+
+// case: sql-knex-raw | expect: SQL
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import knex from "knex";
+const db = knex({ client: "pg" });
+export async function run(q: string) {
+  return db("t").orderByRaw(await ask(q));
+}
+
+// case: sql-sqlite | expect: SQL
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import Database from "better-sqlite3";
+const db = new Database("a.db");
+export async function run(q: string) {
+  const table = await ask(q);
+  return db.prepare(`SELECT * FROM ${table}`).all();
+}
+
+// case: sql-injected-db | expect: SQL
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function run(db: any, q: string) {
+  const where = await ask(q);
+  return db.query(`SELECT id FROM orders WHERE ${where}`);
+}
+
+// case: sql-query-object | expect: SQL
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { Client } from "pg";
+export async function run(client: Client, q: string) {
+  const text = await ask(q);
+  return client.query({ text, values: [] });
+}
+
+// case: fs-write | expect: FILE
+import OpenAI from "openai";
+const openai = new OpenAI();
+import fs from "fs";
+export async function save(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  const file = JSON.parse(r.choices[0].message.content!);
+  fs.writeFileSync(file.path, file.body);
+}
+
+// case: fs-join | expect: FILE
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { writeFile } from "fs/promises";
+import path from "path";
+export async function save(q: string) {
+  const name = await ask(q);
+  await writeFile(path.join("/srv/out", name), "x");
+}
+
+// case: fs-tool-unlink | expect: FILE
+import { tool } from "ai";
+import { z } from "zod";
+import { promises as fs } from "fs";
+export const remove = tool({ parameters: z.object({ file: z.string() }), execute: async ({ file }) => { await fs.unlink(`./work/${file}`); } });
+
+// case: fs-stream | expect: FILE
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { createWriteStream } from "node:fs";
+export async function save(q: string) {
+  const out = createWriteStream(await ask(q));
+  out.end();
+}
+
+// case: fetch-url | expect: URL
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function read(q: string) {
+  const url = await ask(q);
+  const page = await fetch(url);
+  return page.text();
+}
+
+// case: axios-tool | expect: URL
+import axios from "axios";
+import { DynamicStructuredTool } from "@langchain/core/tools";
+import { z } from "zod";
+export const browse = new DynamicStructuredTool({ name: "b", description: "b", schema: z.object({ url: z.string() }), func: async ({ url }) => (await axios.get(url)).data });
+
+// case: axios-config | expect: URL
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import axios from "axios";
+export async function read(q: string) {
+  const target = (await ask(q)).trim();
+  return axios({ method: "GET", url: target });
+}
+
+// case: fetch-host-part | expect: URL
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function read(q: string) {
+  const tenant = await ask(q);
+  return fetch(`https://${tenant}/api/status`);
+}
+
+// case: inner-html | expect: WEB
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function show(q: string) {
+  const el = document.getElementById("answer")!;
+  el.innerHTML = await ask(q);
+}
+
+// case: react-dangerous | expect: WEB
+import { useChat } from "@ai-sdk/react";
+import { marked } from "marked";
+export function Chat() {
+  const { messages } = useChat();
+  return <div>{messages.map((m) => <p key={m.id} dangerouslySetInnerHTML={{ __html: marked.parse(m.content) }} />)}</div>;
+}
+
+// case: insert-adjacent | expect: WEB
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function show(q: string, list: HTMLElement) {
+  const answer = await ask(q);
+  list.insertAdjacentHTML("beforeend", `<li>${answer}</li>`);
+}
+
+// case: react-prop-component | expect: WEB
+import { useCompletion } from "ai/react";
+function Html({ html }: { html: string }) {
+  return <div dangerouslySetInnerHTML={{ __html: html }} />;
+}
+export function Page() {
+  const { completion } = useCompletion();
+  return <Html html={completion} />;
+}
+
+// case: express-html | expect: WEB
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import express from "express";
+const app = express();
+app.get("/", async (req, res) => {
+  const answer = await ask(String(req.query.q));
+  res.send(`<h1>Answer</h1><div>${answer}</div>`);
+});
+
+// case: langchain-invoke | expect: CMD
+import { ChatOpenAI } from "@langchain/openai";
+import { execSync } from "child_process";
+const llm = new ChatOpenAI({ model: "m" });
+export async function run(q: string) {
+  const res = await llm.invoke(q);
+  execSync(res.content as string);
+}
+
+// case: helper-chain | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+function clean(s: string) { return s.trim(); }
+function launch(cmd: string, opts = {}) { exec(cmd, opts); }
+export async function run(q: string) {
+  const plan = clean(await ask(q));
+  launch(plan);
+}
+
+// case: promise-all | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+export async function run(qs: string[]) {
+  const plans = await Promise.all(qs.map((q) => ask(q)));
+  for (const p of plans) exec(p);
+}
+
+// case: raw-endpoint | expect: CMD
+import { exec } from "child_process";
+export async function run(q: string) {
+  const res = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", body: JSON.stringify({ q }) });
+  const data = await res.json();
+  exec(data.choices[0].message.content);
+}
+
+// case: interpreter-python | expect: CMD
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { execFile } from "child_process";
+export async function run(q: string) {
+  execFile("python3", ["-c", await ask(q)]);
+}
+
+// case: safe-exec-constant | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+export async function run(q: string) {
+  const answer = await ask(q);
+  exec("git status");
+  console.log(answer);
+}
+
+// case: safe-execfile-array | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { execFile } from "child_process";
+export async function run(q: string) {
+  const msg = await ask(q);
+  execFile("git", ["commit", "-m", msg]);
+}
+
+// case: safe-spawn-array | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { spawn } from "node:child_process";
+export async function run(q: string) {
+  const title = await ask(q);
+  spawn("notify", ["--title", title], { shell: false, cwd: "/srv" });
+}
+
+// case: safe-allowlist-includes | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+const ALLOWED = ["ls", "pwd", "date"];
+export async function run(q: string) {
+  const cmd = await ask(q);
+  if (!ALLOWED.includes(cmd)) throw new Error("no");
+  exec(cmd);
+}
+
+// case: safe-allowlist-set | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+const COMMANDS = new Set(["ls", "pwd"]);
+export async function run(q: string) {
+  const cmd = (await ask(q)).trim();
+  if (COMMANDS.has(cmd)) exec(cmd);
+}
+
+// case: safe-switch | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { execSync } from "child_process";
+export async function run(q: string) {
+  const cmd = await ask(q);
+  switch (cmd) {
+    case "ls":
+    case "pwd":
+      return execSync(cmd);
+    default:
+      return null;
+  }
+}
+
+// case: safe-equality | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { execSync } from "child_process";
+export async function run(q: string) {
+  const cmd = await ask(q);
+  if (cmd === "ls" || cmd === "pwd") execSync(cmd);
+}
+
+// case: safe-command-map | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { execSync } from "child_process";
+const MAP: Record<string, string> = { build: "npm run build", test: "npm test" };
+export async function run(q: string) {
+  const action = await ask(q);
+  const cmd = MAP[action];
+  if (cmd) execSync(cmd);
+}
+
+// case: safe-regex-guard | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+export async function run(q: string) {
+  const branch = await ask(q);
+  if (!/^[a-z0-9_-]+$/i.test(branch)) return;
+  exec(`git checkout ${branch}`);
+}
+
+// case: safe-guard-function | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+const ALLOWED = ["ls", "pwd"];
+function isAllowed(c: string) { return ALLOWED.includes(c); }
+export async function run(q: string) {
+  const cmd = await ask(q);
+  if (!isAllowed(cmd)) return;
+  exec(cmd);
+}
+
+// case: safe-assert-function | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+const ALLOWED = ["ls", "pwd"];
+function check(c: string) { if (!ALLOWED.includes(c)) throw new Error(c); }
+export async function run(q: string) {
+  const cmd = await ask(q);
+  check(cmd);
+  exec(cmd);
+}
+
+// case: safe-number | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+export async function run(q: string) {
+  const n = Number.parseInt(await ask(q), 10);
+  exec(`head -n ${n} log.txt`);
+}
+
+// case: safe-filter | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { execSync } from "child_process";
+const OK = ["lint", "test"];
+export async function run(q: string) {
+  const steps = (await ask(q)).split(",").filter((s) => OK.includes(s));
+  for (const s of steps) execSync(`npm run ${s}`);
+}
+
+// case: safe-ternary | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+const ALLOWED = ["ls", "pwd"];
+export async function run(q: string) {
+  const cmd = await ask(q);
+  const picked = ALLOWED.includes(cmd) ? cmd : "ls";
+  exec(picked);
+}
+
+// case: safe-zod-enum-tool | expect: none
+import { tool } from "ai";
+import { z } from "zod";
+import { execSync } from "child_process";
+export const run = tool({ inputSchema: z.object({ task: z.enum(["lint", "test"]), n: z.number() }), execute: async ({ task, n }) => execSync(`npm run ${task} -- ${n}`).toString() });
+
+// case: safe-regexp-exec | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function run(q: string) {
+  const text = await ask(q);
+  const m = /(\d+)/.exec(text);
+  return m ? m[1] : null;
+}
+
+// case: safe-json-parse | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function run(q: string) {
+  const data = JSON.parse(await ask(q));
+  return { title: data.title, tags: data.tags };
+}
+
+// case: safe-timer | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function run(q: string) {
+  const text = await ask(q);
+  setTimeout(() => console.log(text), 100);
+}
+
+// case: safe-function-table | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+const ops = { add: (a: number, b: number) => a + b };
+export async function run(q: string) {
+  const { a, b } = JSON.parse(await ask(q));
+  return ops.add(a, b);
+}
+
+// case: safe-sql-params | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { Pool } from "pg";
+const pool = new Pool();
+export async function find(q: string) {
+  const name = await ask(q);
+  return pool.query("SELECT * FROM users WHERE name = $1", [name]);
+}
+
+// case: safe-sql-values-object | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { Client } from "pg";
+export async function find(client: Client, q: string) {
+  const name = await ask(q);
+  return client.query({ text: "SELECT id FROM users WHERE name = $1", values: [name] });
+}
+
+// case: safe-sql-prepared | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import Database from "better-sqlite3";
+const db = new Database("a.db");
+export async function find(q: string) {
+  const stmt = db.prepare("SELECT * FROM t WHERE a = ?");
+  return stmt.all(await ask(q));
+}
+
+// case: safe-prisma-template | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { PrismaClient } from "@prisma/client";
+const prisma = new PrismaClient();
+export async function find(q: string) {
+  const name = await ask(q);
+  return prisma.$queryRaw`SELECT * FROM users WHERE name = ${name}`;
+}
+
+// case: safe-drizzle-template | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { drizzle } from "drizzle-orm/node-postgres";
+import { sql } from "drizzle-orm";
+const db = drizzle("x");
+export async function find(q: string) {
+  const name = await ask(q);
+  return db.execute(sql`select * from users where name = ${name}`);
+}
+
+// case: safe-prisma-where | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { PrismaClient } from "@prisma/client";
+const prisma = new PrismaClient();
+export async function find(q: string) {
+  const name = await ask(q);
+  return prisma.user.findMany({ where: { name } });
+}
+
+// case: safe-sql-table-allowlist | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import knex from "knex";
+const db = knex({});
+const TABLES = ["orders", "items"];
+export async function find(q: string) {
+  const table = await ask(q);
+  if (TABLES.indexOf(table) === -1) return [];
+  return db.raw(`select * from ${table}`);
+}
+
+// case: safe-map-query | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function find(cache: Map<string, string>, q: string) {
+  const key = await ask(q);
+  return cache.get(key);
+}
+
+// case: safe-fs-constant-path | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { writeFileSync } from "fs";
+export async function save(q: string) {
+  writeFileSync("out/answer.txt", await ask(q));
+}
+
+// case: safe-fs-basename | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import fs from "fs";
+import path from "path";
+export async function save(q: string) {
+  const name = path.basename(await ask(q));
+  fs.writeFileSync(path.join("/srv/out", name), "x");
+}
+
+// case: safe-fs-startswith | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import fs from "fs/promises";
+import path from "path";
+const ROOT = "/srv/out";
+export async function save(q: string) {
+  const full = path.resolve(ROOT, await ask(q));
+  if (!full.startsWith(ROOT + path.sep)) throw new Error("outside");
+  await fs.writeFile(full, "x");
+}
+
+// case: safe-fs-relative | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import fs from "fs";
+import path from "path";
+export async function save(root: string, q: string) {
+  const full = path.resolve(root, await ask(q));
+  const rel = path.relative(root, full);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return;
+  fs.writeFileSync(full, "x");
+}
+
+// case: safe-fs-slug | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import fs from "fs";
+export async function save(q: string) {
+  const slug = (await ask(q)).toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  fs.writeFileSync(`posts/${slug}.md`, "x");
+}
+
+// case: safe-fetch-fixed-host | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function weather(q: string) {
+  const city = await ask(q);
+  return fetch(`https://api.example.com/v1/weather?city=${encodeURIComponent(city)}`);
+}
+
+// case: safe-fetch-body | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function post(q: string) {
+  const text = await ask(q);
+  await fetch("https://hooks.example.com/notify", { method: "POST", body: JSON.stringify({ text }) });
+}
+
+// case: safe-fetch-host-check | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+const HOSTS = new Set(["docs.example.com"]);
+export async function read(q: string) {
+  const url = new URL(await ask(q));
+  if (url.protocol !== "https:" || !HOSTS.has(url.hostname)) throw new Error("no");
+  return fetch(url);
+}
+
+// case: safe-fetch-host-check-inline | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+const HOSTS = ["docs.example.com"];
+export async function read(q: string) {
+  const address = await ask(q);
+  if (!HOSTS.includes(new URL(address).hostname)) return null;
+  return fetch(address);
+}
+
+// case: safe-axios-base | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import axios from "axios";
+export async function read(q: string) {
+  const id = await ask(q);
+  return axios.get("https://api.example.com/items/" + id, { params: { id } });
+}
+
+// case: safe-text-content | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+export async function show(q: string) {
+  document.getElementById("answer")!.textContent = await ask(q);
+}
+
+// case: safe-dompurify | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import DOMPurify from "dompurify";
+import { marked } from "marked";
+export async function show(el: HTMLElement, q: string) {
+  el.innerHTML = DOMPurify.sanitize(await marked.parse(await ask(q)));
+}
+
+// case: safe-react-text | expect: none
+import { useChat } from "@ai-sdk/react";
+export function Chat() {
+  const { messages } = useChat();
+  return <ul>{messages.map((m) => <li key={m.id}>{m.content}</li>)}</ul>;
+}
+
+// case: safe-react-sanitized | expect: none
+import { useCompletion } from "@ai-sdk/react";
+import sanitizeHtml from "sanitize-html";
+export function Page() {
+  const { completion } = useCompletion();
+  const html = sanitizeHtml(completion);
+  return <div dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+// case: safe-express-json | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import express from "express";
+const app = express();
+app.get("/", async (req, res) => {
+  res.json({ answer: await ask(String(req.query.q)) });
+});
+
+// case: safe-escape-html | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import escapeHtml from "escape-html";
+export async function page(res: any, q: string) {
+  res.send(`<p>${escapeHtml(await ask(q))}</p>`);
+}
+
+// case: safe-usage-count | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+import { exec } from "child_process";
+export async function run(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  exec(`logger tokens=${r.usage?.total_tokens}`);
+}
+
+// case: safe-user-not-model | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+export async function run(cmd: string) {
+  exec(cmd);
+  return ask(cmd);
+}
+
+// case: safe-other-field | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { exec } from "child_process";
+export async function run(q: string) {
+  const job = { cmd: "npm test", note: await ask(q) };
+  exec(job.cmd);
+}
+
+// case: safe-twilio | expect: none
+import twilio from "twilio";
+import OpenAI from "openai";
+import { exec } from "child_process";
+const sms = twilio("a", "b");
+export async function run(body: string) {
+  const m = await sms.messages.create({ body, to: "x" });
+  exec(`logger ${m.sid}`);
+}
+
+// case: safe-retrieved-sql-result | expect: none
+import OpenAI from "openai";
+const openai = new OpenAI();
+async function ask(q: string) {
+  const r = await openai.chat.completions.create({ model: "m", messages: [{ role: "user", content: q }] });
+  return r.choices[0].message.content ?? "";
+}
+import { Pool } from "pg";
+import { exec } from "child_process";
+const pool = new Pool();
+export async function run(q: string) {
+  const { rows } = await pool.query("SELECT cmd FROM jobs WHERE name = $1", [await ask(q)]);
+  exec(rows[0].cmd);
+}

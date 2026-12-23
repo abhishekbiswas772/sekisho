@@ -113,6 +113,7 @@ jobs:
           # The changelog section of this version becomes the release notes.
           awk -v v="## ${GITHUB_REF_NAME#v}" 'index($0, v) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md
+          printf '\n**Which file:** `x86_64-unknown-linux-musl` is for Linux on Intel or AMD, `aarch64-unknown-linux-musl` for Linux on ARM, and `apple-darwin` for macOS (`aarch64` for Apple silicon, `x86_64` for Intel). "unknown" only means that no hardware vendor is named.\n' >> notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Sekisho $GITHUB_REF_NAME" --notes-file notes.md
 
   publish-macos:
