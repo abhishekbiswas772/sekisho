@@ -1,0 +1,23 @@
+[package]
+name = "sekisho-p2x-js"
+description = "Taint analysis from model output to dangerous sinks in JavaScript and TypeScript"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+sekisho-core.workspace = true
+sekisho-p2x.workspace = true
+oxc_allocator = "0.164.0"
+oxc_ast = "0.164.0"
+oxc_parser = { version = "0.164.0", default-features = false }
+oxc_span = "0.164.0"
+oxc_syntax = "0.164.0"
+regex = "1.13.2"
+time = "0.3.55"
+
+[dev-dependencies]
+tempfile = "3.27.0"

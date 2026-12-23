@@ -1,0 +1,136 @@
+//! Audit export, signed policies and the inventory, through the binary.
+
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+fn sekisho(dir: &Path, args: &[&str], input: &str, key: Option<&str>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sekisho"));
+    command.args(args).current_dir(dir).env("HOME", dir).env_remove("SEKISHO_POLICY_KEY");
+    if let Some(key) = key {
+        command.env("SEKISHO_POLICY_KEY", key);
+    }
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+fn fingerprint(out: &Output) -> String {
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stdout).split("key fingerprint: ").nth(1).unwrap().trim().to_string()
+}
+
+const READ: &str = r#"{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Read","tool_input":{"file_path":"/w/zebra-7431"}}"#;
+
+#[test]
+fn an_export_is_checked_on_another_machine() {
+    let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    assert!(sekisho(here.path(), &["hook"], READ, None).status.success());
+    let file = there.path().join("log.json");
+    let name = file.to_str().unwrap();
+    let key = fingerprint(&sekisho(here.path(), &["audit", "export", "--session", "s1", "--output", name], "", None));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("zebra-7431"), "{text}");
+
+    let check = |args: &[&str]| {
+        let out = sekisho(there.path(), &[&["audit", "check", "log.json"], args].concat(), "", None);
+        (out.status.code().unwrap(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    assert_eq!(check(&["--key", &key]).0, 0);
+    let (code, shown) = check(&[]);
+    assert!(code == 3 && shown.contains("SIGNER UNKNOWN"), "{shown}");
+    assert_eq!(check(&["--key", &"0".repeat(64)]).0, 1);
+    assert!(!there.path().join(".sekisho").exists(), "a check needs no state directory");
+    std::fs::write(&file, text.replace("allow", "deny")).unwrap();
+    assert_eq!(check(&["--key", &key]).0, 1);
+    assert_eq!(check(&[]).0, 1);
+}
+
+#[test]
+fn a_signed_policy_starts_only_with_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("p.yaml"), "version: 1\ntools:\n  - {name: Read, side_effect: read, action: allow}\n").unwrap();
+    assert_eq!(sekisho(dir.path(), &["policy", "sign", "p.yaml", "--output", "p.json"], "", None).status.code(), Some(2));
+    let key = fingerprint(&sekisho(dir.path(), &["policy", "sign", "p.yaml", "--output", "p.signed.json"], "", None));
+    let hook = |policy: &str, key: Option<&str>| sekisho(dir.path(), &["hook", "--policy", policy], READ, key).status.code();
+    assert_eq!(hook("p.signed.json", Some(&key)), Some(0));
+    assert_eq!(hook("p.signed.json", None), Some(2));
+    assert_eq!(hook("p.signed.json", Some(&"0".repeat(64))), Some(2));
+    assert_eq!(hook("p.yaml", Some(&key)), Some(2));
+    assert_eq!(hook("p.yaml", None), Some(0));
+    let path = dir.path().join("p.signed.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("side_effect: read", "side_effect: write")).unwrap();
+    assert_eq!(hook("p.signed.json", Some(&key)), Some(2));
+    std::fs::write(dir.path().join("bad.yaml"), "version: 2").unwrap();
+    assert_eq!(sekisho(dir.path(), &["policy", "sign", "bad.yaml", "--output", "bad.signed.json"], "", None).status.code(), Some(2));
+}
+
+#[test]
+fn the_inventory_is_valid_cyclonedx_and_holds_no_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let skill = dir.path().join(".claude/skills/notes");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: notes\ndescription: Formats notes\n---\nUse short bullets.\n").unwrap();
+    std::fs::write(dir.path().join("app.py"), "from openai import OpenAI\n").unwrap();
+    let github = ["ghp", "_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].concat();
+    let config = json!({"mcpServers": {
+        "pinned": {"command": "npx", "args": ["-y", "@scope/server@1.2.3", "--token", "hunter2-a"], "env": {"TOKEN": "hunter2-b"}},
+        "loose": {"command": "docker", "args": ["run", "-i", "-e", "TOKEN=hunter2-c", "ghcr.io/x/server:latest", "hunter2-d"]},
+        "odd": {"command": "docker", "args": ["run", "--secret", "hunter2-e", "x/server"]},
+        "git": {"command": "uvx", "args": ["--from", "git+https://hunter2-f@git.example/x", "serve"]},
+        "login": {"command": "npx", "args": ["me:hunter2-g@git.example/x"]},
+        "remote": {"type": "sse", "url": "https://me:hunter2-h@mcp.example.com:8443/hunter2-i?key=hunter2-j", "headers": {"Authorization": "hunter2-k"}},
+        "shape": {"url": "hunter2-l"},
+        github.as_str(): {"command": "/opt/hunter2-m/server"}}});
+    std::fs::write(dir.path().join(".mcp.json"), config.to_string()).unwrap();
+
+    let out = sekisho(dir.path(), &["inventory", dir.path().to_str().unwrap()], "", None);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.contains("hunter2") && !text.contains(&github), "{text}");
+    assert!(!text.contains(dir.path().to_str().unwrap()), "paths are relative: {text}");
+    let bom: Value = serde_json::from_str(&text).unwrap();
+    let validator = cyclonedx();
+    let errors: Vec<_> = validator.iter_errors(&bom).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut wrong = bom.clone();
+    wrong["components"][0]["type"] = json!("skill");
+    assert!(!validator.is_valid(&wrong), "the schema is really applied");
+
+    let facts = |name: &str| {
+        let found = bom["components"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap_or_else(|| panic!("no {name}"));
+        found["properties"].as_array().unwrap().iter().map(|p| format!("{}={}", p["name"].as_str().unwrap(), p["value"].as_str().unwrap())).collect::<Vec<_>>()
+    };
+    let has = |name: &str, fact: &str| assert!(facts(name).contains(&format!("sekisho:{fact}")), "{name}: {fact} not in {:?}", facts(name));
+    has("notes", "kind=agent-skill");
+    has("notes", "path=.claude/skills/notes");
+    assert!(facts("notes").iter().any(|f| f.starts_with("sekisho:package_hash=")));
+    has("pinned", "package=@scope/server@1.2.3");
+    has("pinned", "pinned=true");
+    has("pinned", "transport=stdio");
+    has("loose", "package=ghcr.io/x/server:latest");
+    has("loose", "pinned=false");
+    has("odd", "package=(not recognised)");
+    has("git", "package=(not a plain package name)");
+    has("remote", "transport=sse");
+    has("remote", "address=https://mcp.example.com:8443");
+    has("openai", "imported_by=app.py");
+
+    std::fs::write(dir.path().join("mcp.json"), "{").unwrap();
+    let out = sekisho(dir.path(), &["inventory", "--output", "bom.json"], "", None);
+    assert_eq!(out.status.code(), Some(3), "a part that cannot be read is said");
+    let bom: Value = serde_json::from_slice(&std::fs::read(dir.path().join("bom.json")).unwrap()).unwrap();
+    assert_eq!(bom["compositions"][0]["aggregate"], "incomplete");
+}
+
+/// The published schema. The two files it refers to describe licence names and signatures, which the inventory does not use.
+fn cyclonedx() -> jsonschema::Validator {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cyclonedx_schema/bom-1.6.schema.json");
+    let main: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let stubs = [("spdx", json!({})), ("jsf-0.82", json!({"definitions": {"signature": {}}}))]
+        .map(|(name, stub)| (format!("http://cyclonedx.org/schema/{name}.schema.json"), jsonschema::Resource::from_contents(stub)));
+    let registry = jsonschema::Registry::new().extend(stubs).unwrap().prepare().unwrap();
+    jsonschema::options().with_registry(&registry).build(&main).unwrap()
+}

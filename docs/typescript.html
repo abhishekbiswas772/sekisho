@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>TypeScript and JavaScript scan · Sekisho</title>
+<meta name="description" content="Sekisho documentation: what the TypeScript and JavaScript scan finds and misses.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/typescript.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>TypeScript and JavaScript scan</h1>
+<p>What the TypeScript and JavaScript scan finds and misses.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html" aria-current="page">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<p><code>sekisho scan js</code> looks for places where text written by a model reaches a dangerous call, such as <code>exec</code> or <code>innerHTML</code>. It parses the code. It never runs, imports or downloads it.</p>
+<pre><code>sekisho scan js src/
+sekisho scan js src/ --format sarif
+sekisho scan all            # includes JavaScript and TypeScript</code></pre>
+<p>It reads <code>.js</code>, <code>.jsx</code>, <code>.ts</code>, <code>.tsx</code>, <code>.mjs</code>, <code>.cjs</code>, <code>.mts</code> and <code>.cts</code> files.</p>
+</section>
+<section>
+<h2 id="what-it-looks-for">What it looks for</h2>
+<p>Model output comes from: <code>openai</code>, <code>@anthropic-ai/sdk</code>, <code>@google/genai</code>, the <code>ai</code> package and its React hooks, LangChain models and tools, MCP tool handlers, and <code>fetch</code> or <code>axios</code> calls to a known model address.</p>
+<div class="table-wrap"><table><thead><tr><th>Rule</th><th>Reported when model output reaches</th></tr></thead><tbody><tr><td>SEK-P2X-CMD-101</td><td><code>child_process</code> commands, a program name, or a shell or interpreter script</td></tr><tr><td>SEK-P2X-CODE-101</td><td><code>eval</code>, <code>Function</code>, <code>vm</code>, <code>import()</code> or <code>require()</code></td></tr><tr><td>SEK-P2X-SQL-101</td><td>the text of a SQL query</td></tr><tr><td>SEK-P2X-FILE-101</td><td>the path of a file operation</td></tr><tr><td>SEK-P2X-URL-101</td><td>the address of a request</td></tr><tr><td>SEK-P2X-WEB-101</td><td><code>innerHTML</code>, <code>dangerouslySetInnerHTML</code> or an HTML response</td></tr></tbody></table></div>
+<p>It follows values through assignments, destructuring, templates, <code>await</code>, <code>.then</code>, <code>.map</code>, function parameters and results, class fields, and imports with a relative path such as <code>./lib</code>.</p>
+<p>These count as safe:</p>
+<ul><li>SQL with bound parameters, and tagged templates such as Prisma's <code>$queryRaw</code></li><li><code>execFile</code> or <code>spawn</code> with a fixed program, an argument array and no shell</li><li>a check against a fixed list, an equality check, or a regular expression that covers the whole value, when a failed check leaves</li><li><code>path.basename</code>, or a resolved path checked against its root folder</li><li>a URL with a fixed host, or a hostname checked against a list</li><li>DOMPurify and similar libraries, and <code>textContent</code></li></ul>
+</section>
+<section>
+<h2 id="files-that-are-left-out">Files that are left out</h2>
+<p><code>node_modules</code>, build output and tool caches are left out, as in the Python scan. Minified and bundled files are also left out, because their sources are normally elsewhere and most repositories hold some. Each one is listed as an "info" finding, which does not fail the scan. A file can be made to look minified on purpose, so use <code>--no-skip</code> in a gate for code you do not trust. It reads these files too.</p>
+<p>A file that does not parse, is too large, is nested too deeply or keeps the parser busy for more than 20 seconds gives an "incomplete" finding. So does code whose calls are too tangled to follow to the end: the source of <code>npm</code> itself is one example, although it calls no model. With no worse finding, the scan then ends with exit code 3.</p>
+</section>
+<section>
+<h2 id="accepting-a-finding">Accepting a finding</h2>
+<p>Put a comment on the line of the dangerous call. It needs an owner and a last day, at most 180 days ahead:</p>
+<pre><code class="language-js">exec(command); // sekisho: ignore[SEK-P2X-CMD-101] owner=platform until=YYYY-MM-DD</code></pre>
+<p>The finding stays in the report with low severity.</p>
+</section>
+<section>
+<h2 id="what-it-misses">What it misses</h2>
+<ul><li>Imports by package name or path alias, such as <code>@/lib/run</code>. Only relative imports are followed.</li><li>Code inside <code>.vue</code>, <code>.svelte</code>, <code>.astro</code> and <code>.html</code> files.</li><li>Model output that is stored in a database, file or queue and read back later.</li><li>Model libraries it does not know, and wrappers from other packages.</li><li>Prototype changes, <code>Proxy</code>, and most code that builds property names at run time.</li></ul>
+<p>No finding does not mean the code is safe.</p>
+</section>
+<section>
+<h2 id="how-it-was-measured">How it was measured</h2>
+<p><code>benchmarks/p2x_js.txt</code> holds 47 vulnerable and 48 safe examples, and <code>sekisho eval</code> runs them. They were written together with the rules, so they are development cases, not a blind test. Expect lower results on other code.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

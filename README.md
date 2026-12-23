@@ -65,11 +65,12 @@ flowchart LR
 | | |
 |---|---|
 | **Skill scanner** | Hidden instructions, credential theft, bundled loaders. A lockfile refuses a skill that changed after review. |
-| **Code scanner** | Follows model output through Python into shells, SQL, files, URLs, HTML and `eval`, and shows the path. |
+| **Code scanner** | Follows model output through Python, TypeScript and JavaScript into shells, SQL, files, URLs, HTML and `eval`, and shows the path. |
 | **MCP checks** | Unpinned packages and insecure servers. The proxy refuses a tool whose definition changed. |
-| **Runtime guard** | A YAML policy decides each call: allow, modify, ask or deny. Works with Claude Code, MCP, Python and OWASP ACS. |
-| **Data protection** | Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more. Not names or postal addresses. |
-| **Audit log** | Hash-chained, holds no content. |
+| **Runtime guard** | A YAML policy decides each call: allow, modify, ask or deny. Works with [Claude Code, Codex, Cursor, Gemini CLI and OpenCode](docs/agents.md), MCP, Python and OWASP ACS. |
+| **Limits and stop switch** | [Limits](docs/limits.md) on steps, rate, loops and spending, canary tokens, and `sekisho pause`. |
+| **Data protection** | Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more. [Names and addresses](docs/names.md) if a policy turns them on. |
+| **Audit log** | Hash-chained, holds no content. [Signed export](docs/evidence.md) for an auditor, and an inventory of skills, MCP servers and SDKs. |
 
 ## Add it to your project
 
@@ -84,7 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: abhishekbiswas772/sekisho@v0.2.1
+      - uses: abhishekbiswas772/sekisho@v0.3.0
 ```
 
 If the project has agent skills, commit a `sekisho.lock.json` (`sekisho scan skills . --lock sekisho.lock.json`); the check fails without it.
@@ -93,11 +94,14 @@ Require code owner review for `.github/` and `sekisho.lock.json`, or a pull requ
 **Before each push.** If you already have a `pre-push` hook, call this script from it instead:
 
 ```sh
-curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.1/examples/pre-push
+curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.3.0/examples/pre-push
 chmod +x .git/hooks/pre-push
 ```
 
-**Claude Code.** Merge the output into `.claude/settings.json`:
+**Set up a project.** `sekisho init` adds a policy, the workflow above and the pre-push hook, and never replaces a file. For a project that already has
+findings, start from a [baseline](docs/agents.md#baselines).
+
+**Claude Code.** Merge the output into `.claude/settings.json`. For other agents, add `--agent codex`, `cursor`, `gemini` or `opencode`:
 
 ```sh
 sekisho hook --print-settings

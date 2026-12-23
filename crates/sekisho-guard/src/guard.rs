@@ -2,8 +2,10 @@
 //!
 //! State lives in one SQLite file, so separate processes (hook calls, CLI, server) share it.
 
-use crate::policy::{Decision, Disposition, Policy, State};
-use crate::value::{map_all, too_deep};
+use crate::canary::{self, Search};
+use crate::limits;
+use crate::policy::{Decision, Disposition, Policy, SideEffect, State};
+use crate::value::{map_all, strings, too_deep};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sekisho_core::Severity;
 use sekisho_core::canon::{entry_hash, jcs, keyed_hash};
@@ -49,7 +51,7 @@ pub enum GuardError {
     State(String),
 }
 
-type Result<T> = std::result::Result<T, GuardError>;
+pub(crate) type Result<T> = std::result::Result<T, GuardError>;
 
 /// Names the protocol step that an audit entry belongs to.
 #[derive(Clone, Debug)]
@@ -83,6 +85,11 @@ pub struct Pending {
     pub expires: f64,
 }
 
+type Head = (Option<String>, i64, Option<String>);
+type Row = (i64, String, String);
+/// By session: the stored head, and the entries as number, text and seal.
+pub(crate) type Log = BTreeMap<String, (Option<Head>, Vec<Row>)>;
+
 struct Session {
     agent: String,
     intent: Option<String>,
@@ -95,7 +102,7 @@ struct Session {
 pub struct Guard {
     policy: Policy,
     dir: PathBuf,
-    key: [u8; 32],
+    pub(crate) key: [u8; 32],
     db: Mutex<Connection>,
 }
 
@@ -116,7 +123,11 @@ impl Guard {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            match db.execute_batch(&format!("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; BEGIN IMMEDIATE; {SCHEMA} COMMIT;")) {
+            match db.execute_batch(&format!(
+                "PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; BEGIN IMMEDIATE; {SCHEMA} {} {} COMMIT;",
+                limits::SCHEMA,
+                canary::SCHEMA
+            )) {
                 Err(e) if attempt < 100 && e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => std::thread::sleep(Duration::from_millis(20)),
                 other => break other?,
             }
@@ -128,16 +139,11 @@ impl Guard {
         &self.policy
     }
 
-    /// While this file exists, every tool call is denied.
-    pub fn pause_file(&self) -> PathBuf {
-        self.dir.join("paused")
-    }
-
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    fn db(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> MutexGuard<'_, Connection> {
         // A panic elsewhere rolled its transaction back, so the connection is still sound.
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -197,6 +203,15 @@ impl Guard {
 
     /// Screen text, or any JSON value containing text. Forward `value`, never the original.
     pub fn inspect(&self, session: &str, content: &Value, channel: Channel, trusted: bool, step: Option<Step>) -> Result<Decision> {
+        self.screen(session, content, channel, trusted, step, Disposition::Deny)
+    }
+
+    /// `inspect` for something that has already happened. The answer never goes beyond `most`; the session is marked all the same.
+    pub fn observe(&self, session: &str, content: &Value, channel: Channel, most: Disposition, step: Step) -> Result<Decision> {
+        self.screen(session, content, channel, true, Some(step), most)
+    }
+
+    fn screen(&self, session: &str, content: &Value, channel: Channel, trusted: bool, step: Option<Step>, most: Disposition) -> Result<Decision> {
         let mut d = Decision::new(Value::Null);
         if too_deep(content) {
             d.tighten(Disposition::Deny, "content_too_deep: content is nested too deeply to inspect");
@@ -213,12 +228,17 @@ impl Guard {
             d.signals.extend(one.signals);
             one.value.as_str().unwrap_or_default().to_string()
         });
+        let canary = self.find_canary(&strings(content))? == Search::Found;
+        if canary {
+            d.reasons.push("canary_seen: this content holds a planted canary token, so the session counts as sensitive".into());
+        }
         let hot = d.disposition == Disposition::Deny || d.signals.iter().any(|s| s.is_threat() && s.severity >= Severity::Medium);
         let tainted = (channel.untrusted() && !trusted) || (hot && channel != Channel::UserMessage);
-        let sensitive = d.signals.iter().any(|s| self.policy.sensitive(s));
+        let sensitive = canary || d.signals.iter().any(|s| self.policy.sensitive(s));
         let mut rules: Vec<_> = d.signals.iter().map(|s| s.rule).collect();
         rules.sort_unstable();
         rules.dedup();
+        d.disposition = d.disposition.min(most);
         self.write(|tx| {
             self.session(tx, session)?;
             tx.execute("UPDATE sessions SET tainted=max(tainted,?), sensitive=max(sensitive,?) WHERE id=?", params![tainted, sensitive, session])?;
@@ -228,6 +248,19 @@ impl Guard {
         Ok(d)
     }
 
+    /// A subagent returned to this session, so what it saw counts as seen here. Nothing is known about a session that is not in this
+    /// state directory, so that one counts as tainted.
+    pub fn absorb(&self, session: &str, child: &str) -> Result<()> {
+        self.write(|tx| {
+            self.session(tx, session)?;
+            let known: Option<(bool, bool)> =
+                tx.query_row("SELECT tainted, sensitive FROM sessions WHERE id=?", [child], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+            let (tainted, sensitive) = known.unwrap_or((true, false));
+            tx.execute("UPDATE sessions SET tainted=max(tainted,?), sensitive=max(sensitive,?) WHERE id=?", params![tainted, sensitive, session])?;
+            Ok(())
+        })
+    }
+
     // --- actions ---
 
     /// Decide one exact action. Run the arguments in `value`, never the original ones.
@@ -235,27 +268,63 @@ impl Guard {
     /// With `approvals` false an `ask` is left to the caller's own prompt and no approval is stored or used.
     /// The answer is never reported back, so such a call counts as run: against `max_calls`, and for taint and sensitivity.
     pub fn authorize(&self, session: &str, tool: &str, args: &Map<String, Value>, approvals: bool, step: Option<Step>) -> Result<Decision> {
+        self.settle(session, tool, args, approvals, step, |state| self.policy.evaluate(tool, args, state))
+    }
+
+    /// Decide one write to agent memory that is not a tool call. `args` is everything that would be stored.
+    pub fn authorize_memory(&self, session: &str, args: &Map<String, Value>, step: Option<Step>) -> Result<Decision> {
+        self.settle(session, "memory.store", args, true, step, |state| {
+            let mut d = Decision::new(Value::Object(args.clone()));
+            self.policy.check_memory("this entry", state.tainted, &mut d);
+            d
+        })
+    }
+
+    fn settle(
+        &self,
+        session: &str,
+        tool: &str,
+        args: &Map<String, Value>,
+        approvals: bool,
+        step: Option<Step>,
+        judge: impl FnOnce(&State) -> Decision,
+    ) -> Result<Decision> {
+        let texts: Vec<_> = args.keys().map(String::as_str).chain(args.values().flat_map(strings)).collect();
+        let canary = self.find_canary(&texts)?;
         self.write(|tx| {
             let s = self.session(tx, session)?;
+            let profile = self.policy.tool(tool);
             let calls: Option<i64> = tx.query_row("SELECT n FROM calls WHERE session=? AND tool=?", [session, tool], |r| r.get(0)).optional()?;
             let calls = u64::try_from(calls.unwrap_or(0)).unwrap_or(u64::MAX);
             let ceiling =
                 s.ceiling.map(|c| serde_json::from_str(&c).map_err(|_| GuardError::State("stored capability ceiling is damaged".into()))).transpose()?;
-            let mut d = self.policy.evaluate(tool, args, &State { tainted: s.tainted, sensitive: s.sensitive, calls, ceiling });
-            // A folder that cannot be read counts as paused.
-            if self.pause_file().try_exists().unwrap_or(true) {
-                d.tighten(Disposition::Deny, "paused: a person stopped all tool calls; `sekisho resume` allows them again");
+            // The policy's name, not the tool's: names that share a glob share its budget.
+            let spent = limits::spent(tx, session, &profile.name)?;
+            let mut d = judge(&State { tainted: s.tainted, sensitive: s.sensitive, calls, spent, ceiling });
+            if let Some(why) = self.paused(tool)? {
+                d.tighten(Disposition::Deny, why);
+            }
+            match canary {
+                Search::Found if profile.side_effect != SideEffect::Read => {
+                    d.tighten(Disposition::Deny, "canary_leak: the arguments hold a planted canary token, so private data is about to leave");
+                }
+                Search::Incomplete if profile.side_effect != SideEffect::Read => {
+                    d.tighten(Disposition::Ask, "incomplete: the arguments have too many encoded parts to look for canary tokens");
+                }
+                _ => {}
             }
             if s.ended {
                 d.tighten(Disposition::Deny, "session_ended: this session is closed");
             }
-            let profile = self.policy.tool(tool);
             // As text: canonical JSON would give two large integers the same form.
             let exact = d.value.to_string();
             let action = json!({"session": session, "agent": s.agent, "intent": s.intent, "tool": tool, "args": exact,
                 "side_effect": profile.side_effect, "policy": self.policy.version()});
+            let action = keyed_hash(&self.key, "action", &action);
+            let now = now()?;
+            self.policy.limits.check(tx, session, &action, now, &mut d)?;
             // The second half covers what a person is told, so an approval given before a new reason arose does not fit.
-            let hash = format!("{}.{}", keyed_hash(&self.key, "action", &action), keyed_hash(&self.key, "reasons", &json!(d.reasons)));
+            let hash = format!("{action}.{}", keyed_hash(&self.key, "reasons", &json!(d.reasons)));
             d.action_hash = Some(hash.clone());
             if d.disposition == Disposition::Ask && approvals {
                 let changed = d.value.as_object() != Some(args);
@@ -263,8 +332,15 @@ impl Guard {
             }
             if d.allowed() || (d.disposition == Disposition::Ask && !approvals) {
                 tx.execute("INSERT INTO calls VALUES(?,?,1) ON CONFLICT DO UPDATE SET n=n+1", [session, tool])?;
+                self.policy.limits.count(tx, session, &action, now)?;
+                if let Some(amount) = profile.budget.as_ref().and_then(|b| b.amount(&d.value)) {
+                    limits::add_spent(tx, session, &profile.name, amount)?;
+                }
                 let (tainted, sensitive) = (profile.taints(&d.value), !profile.data_classes.is_empty());
                 tx.execute("UPDATE sessions SET tainted=max(tainted,?), sensitive=max(sensitive,?) WHERE id=?", params![tainted, sensitive, session])?;
+            }
+            if canary == Search::Found {
+                tx.execute("UPDATE sessions SET sensitive=1 WHERE id=?", [session])?;
             }
             let detail = json!({"tool": label(tool), "action_hash": hash, "decision": d.disposition, "codes": codes(&d),
                 "approval": d.approval_id, "policy": self.policy.version()});
@@ -404,11 +480,13 @@ impl Guard {
     ///
     /// A copy of the whole database put back later, or a session deleted with all its entries, cannot be seen from inside the file.
     pub fn verify_audit(&self) -> Result<Vec<String>> {
-        type Head = (Option<String>, i64, Option<String>);
-        type Row = (i64, String, String);
+        Ok(self.problems(&self.read_log()?))
+    }
+
+    pub(crate) fn read_log(&self) -> Result<Log> {
         let mut db = self.db();
         let tx = db.transaction()?; // one snapshot for both tables
-        let mut sessions: BTreeMap<String, (Option<Head>, Vec<Row>)> = BTreeMap::new();
+        let mut sessions = Log::new();
         let mut query = tx.prepare("SELECT id, head, entries, seal FROM sessions")?;
         for row in query.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))? {
             let (id, head) = row?;
@@ -419,35 +497,28 @@ impl Guard {
             let (id, entry) = row?;
             sessions.entry(id).or_default().1.push(entry);
         }
+        Ok(sessions)
+    }
+
+    pub(crate) fn problems(&self, log: &Log) -> Vec<String> {
         let mut problems = Vec::new();
-        for (id, (stored, chain)) in sessions {
+        for (id, (stored, chain)) in log {
             let mut head: Option<String> = None;
             let bad = chain.iter().zip(1..).find(|((n, text, seal), i)| {
-                let hash = self.verify_entry(&id, *i, text, head.as_deref());
-                let ok = n == i && hash.as_ref().is_some_and(|h| *seal == self.seal(&id, *i, h));
+                let hash = serde_json::from_str(text).ok().and_then(|entry| verify_entry(id, *i, &entry, head.as_deref()));
+                let ok = n == i && hash.as_ref().is_some_and(|h| *seal == self.seal(id, *i, h));
                 head = hash;
                 !ok
             });
             let count = chain.len() as i64;
-            let sealed = head.as_ref().map(|h| self.head_seal(&id, count, h));
+            let sealed = head.as_ref().map(|h| self.head_seal(id, count, h));
             if let Some((_, i)) = bad {
                 problems.push(format!("session {id}: entry {i} was altered, removed or reordered"));
-            } else if stored != Some((head, count, sealed)) {
+            } else if *stored != Some((head, count, sealed)) {
                 problems.push(format!("session {id}: log ends early or its head was altered"));
             }
         }
-        Ok(problems)
-    }
-
-    /// The entry's hash, if the entry is number `n` of this session and follows `previous`.
-    fn verify_entry(&self, session: &str, n: i64, text: &str, previous: Option<&str>) -> Option<String> {
-        let entry: Value = serde_json::from_str(text).ok()?;
-        let hash = entry_hash(entry.as_object()?)?;
-        (entry["entry_id"] == n.to_string().as_str()
-            && entry["x_session"] == session
-            && entry["previous_hash"].as_str() == previous
-            && entry["entry_hash"] == hash.as_str())
-        .then_some(hash)
+        problems
     }
 
     pub fn audit_entries(&self, session: Option<&str>) -> Result<Vec<Value>> {
@@ -468,11 +539,21 @@ impl Guard {
     }
 }
 
-fn now() -> Result<f64> {
+/// The entry's hash, if the entry is number `n` of this session and follows `previous`.
+pub(crate) fn verify_entry(session: &str, n: i64, entry: &Value, previous: Option<&str>) -> Option<String> {
+    let hash = entry_hash(entry.as_object()?)?;
+    (entry["entry_id"] == n.to_string().as_str()
+        && entry["x_session"] == session
+        && entry["previous_hash"].as_str() == previous
+        && entry["entry_hash"] == hash.as_str())
+    .then_some(hash)
+}
+
+pub(crate) fn now() -> Result<f64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| GuardError::State("the clock is before 1970".into()))?.as_secs_f64())
 }
 
-fn timestamp() -> Result<String> {
+pub(crate) fn timestamp() -> Result<String> {
     let format = time::macros::format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
     OffsetDateTime::now_utc().format(format).map_err(|e| GuardError::State(format!("the clock is unusable: {e}")))
 }

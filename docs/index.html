@@ -44,7 +44,7 @@ sekisho verify .claude/skills --lock sekisho.lock.json</code></pre>
 
 <section id="push"><h2>Check commits before push</h2>
 <p>Run this in the repository you want to protect. If it already has a <code>pre-push</code> hook, call this script from it instead of replacing it.</p>
-<pre><code>curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.1/examples/pre-push
+<pre><code>curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.3.0/examples/pre-push
 chmod +x .git/hooks/pre-push</code></pre>
 <p>The hook checks out each pushed commit to a temporary folder and runs <code>sekisho scan all</code> on it. Uncommitted files do not affect it.</p>
 <p>Git hooks are local and <code>git push --no-verify</code> skips them. The hook gives fast feedback; the pull request gate enforces.</p></section>
@@ -67,7 +67,7 @@ chmod +x .git/hooks/pre-push</code></pre>
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: abhishekbiswas772/sekisho@v0.2.1</code></pre>
+      - uses: abhishekbiswas772/sekisho@v0.3.0</code></pre>
 <h3>Other CI systems</h3>
 <pre><code>sekisho scan all</code></pre></section>
 
@@ -77,8 +77,10 @@ chmod +x .git/hooks/pre-push</code></pre>
 <p>Merge the printed block into <code>.claude/settings.json</code>. It checks prompts, tool calls and tool results. Risky calls ask you or are denied, and poisoned results are withheld. If the hook fails, the step is blocked. It needs Claude Code 2.1.295 or later. Claude Code lets a hook add to a prompt or an error, but not rewrite it, so hidden characters there only raise a warning.</p>
 <p>After you update Sekisho, print the settings again and merge them. Settings from before 0.2.0 have no <code>--event</code>, and without it a result that cannot be inspected is shown with a warning only.</p>
 <p>A skill in <code>.claude/skills</code> is checked against the <code>sekisho.lock.json</code> next to that <code>.claude</code> folder, if there is one. To check every skill, set <code>skills_lockfile</code> in the policy. Plugin skills (<code>plugin:skill</code>) cannot be located: with <code>skills_lockfile</code> set they ask, otherwise they are not checked.</p>
+<h3>Other coding agents</h3>
+<p><code>sekisho hook --agent codex|cursor|gemini|opencode --print-settings</code> prints the hook for another agent. What each one can and cannot block is in <a href="agents.html">Coding agents</a>.</p>
 <h3>Stop everything</h3>
-<pre><code>sekisho pause    # deny every tool call that uses ~/.sekisho
+<pre><code>sekisho pause    # deny every tool call that uses ~/.sekisho; add --tool NAME or --for 10m to limit it
 sekisho resume   # needs a terminal</code></pre>
 <p>This covers the hook, the MCP proxy, the Guardian and the Python SDK. If they use another <code>--state</code> folder, pass the same one. A call that is already running is not stopped.</p>
 <h3>MCP servers</h3>
@@ -98,7 +100,7 @@ sekisho audit verify</code></pre>
 
 <section id="python"><h2>Use it from Python</h2>
 <p>Download the wheel for your system from the <a href="https://github.com/abhishekbiswas772/sekisho/releases">releases page</a>, then:</p>
-<pre><code>pip install ./sekisho-0.2.1-*.whl</code></pre>
+<pre><code>pip install ./sekisho-0.3.0-*.whl</code></pre>
 <pre><code>from sekisho import ApprovalRequired, Denied, Guard
 from sekisho.sinks import run_command
 
@@ -151,7 +153,7 @@ sekisho triage report.json --send-to-typesafe   # asks jev-1.16.0</code></pre>
 <tr><td>Personal data and secrets</td><td>48 of 49</td><td>1 of 40</td></tr></table>
 <ul><li>Sekisho does not prevent prompt injection. The policy limits what a fooled model can do, and it holds without any detector.</li>
 <li>A clean skill scan is not proof of safety. Read a skill before you lock it.</li>
-<li>Only calls that pass through the guard are protected.</li><li>The code scan covers Python only.</li></ul>
+<li>Only calls that pass through the guard are protected.</li><li>The code scan covers Python, TypeScript and JavaScript only.</li></ul>
 <p>The full list is in <a href="threat-model.html">the threat model</a>.</p></section>
 
 <section id="docs"><h2>All documentation</h2>
@@ -159,6 +161,11 @@ sekisho triage report.json --send-to-typesafe   # asks jev-1.16.0</code></pre>
 <ul class="docs">
 <li><a href="overview.html"><b>Overview</b></a><span>What Sekisho does, how well it works, privacy and quick start.</span></li>
 <li><a href="policy.html"><b>Policy reference</b></a><span>Top-level keys, tools, argument constraints and how to explain a decision.</span></li>
+<li><a href="agents.html"><b>Coding agents, init and baselines</b></a><span>Hooks for other coding agents, project setup and baselines.</span></li>
+<li><a href="limits.html"><b>Limits, pauses, canary tokens and policy packs</b></a><span>Session limits, the stop switch, canary tokens and ready-made policies.</span></li>
+<li><a href="evidence.html"><b>Evidence, signed policies and inventory</b></a><span>Signed audit export, signed policies, memory writes and an inventory.</span></li>
+<li><a href="typescript.html"><b>TypeScript and JavaScript scan</b></a><span>What the TypeScript and JavaScript scan finds and misses.</span></li>
+<li><a href="names.html"><b>Names and postal addresses</b></a><span>How to turn on names and addresses, and what is missed.</span></li>
 <li><a href="threat-model.html"><b>Threat model and limits</b></a><span>What Sekisho assumes, what holds without a detector, and what it does not do.</span></li>
 <li><a href="benchmarks.html"><b>Benchmark results</b></a><span>What the detectors catch and miss, by language and test set.</span></li>
 <li><a href="changelog.html"><b>Changelog</b></a><span>Release notes for each version.</span></li>

@@ -1,7 +1,7 @@
 # Policy reference
 
 A policy is one YAML file. Unknown keys, duplicate keys and wrong types are errors, and nothing starts on an invalid policy.
-Check a file with `sekisho policy validate policy.yaml`. Built-in policies are named `starter` and `coding-agent`.
+Check a file with `sekisho policy validate policy.yaml`. Built-in policies are named `starter`, `coding-agent`, `support-agent`, `data-analyst` and `mcp-client`; the last three are described in [limits](limits.md#policy-packs).
 
 Every check can only make a decision stricter: `allow` < `modify` < `ask` < `deny`. No detector and no model can loosen one.
 Only a person can turn one `ask` into one execution.
@@ -36,9 +36,13 @@ so `./workspace` in `starter` depends on where you run it. Use your own file for
 | `block_at` | `high`; `user_message: never` | Per channel, the lowest signal severity that withholds content: `medium`, `high`, `never` |
 | `data` | `default: redact`, `secret: block` | Per data type: `allow`, `redact`, `block` |
 | `skills_lockfile` | none | Lockfile that skill loads are checked against. Without it, the Claude Code hook uses the `sekisho.lock.json` of the project that holds the skill, if there is one |
+| `max_steps`, `max_calls_per_minute`, `max_repeats`, `on_limit` | none | Session limits, see [limits](limits.md) |
+| `memory_write` | see [evidence](evidence.md) | Decision for a write to an agent's memory |
 | `tools` | none | See below |
 
 Channels: `user_message`, `retrieval`, `memory`, `tool_result`, `agent_message`, `model_output`.
+
+Data types that are off until you name them: `person_name`, `postal_address`; see [names](names.md).
 
 Data types: `secret`, `gstin`, `iban`, `payment_card`, `aadhaar`, `pan`, `ifsc`, `voter_id`, `passport`, `email`, `upi`, `phone`.
 `block` stops an outbound action that carries the value. In content, which has nothing to stop, `block` redacts.
@@ -57,6 +61,7 @@ Do not start a glob with `*`: an MCP server chooses the end of its tool names, s
 | `output` | `untrusted` (default) marks the session tainted when the tool returns; `internal` does not |
 | `irreversible` | Under the trifecta rule, deny instead of ask |
 | `max_calls` | Limit per session. In the Claude Code hook a call that you are asked about counts even if you refuse it, because the hook does not learn your answer |
+| `budget` | A limit on the sum of one numeric argument, such as `{arg: amount, max: 500}`; see [limits](limits.md) |
 | `allow_data` | Data types that may leave through this tool |
 | `args` | Constraints by argument name. When present, any other argument is denied; `"*"` covers the rest |
 

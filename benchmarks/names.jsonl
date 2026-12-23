@@ -1,0 +1,66 @@
+{"text": "customer_name: Priya Sharma", "entities": ["person_name"]}
+{"text": "{\"id\": 7, \"name\": \"Rahul Verma\", \"plan\": \"free\"}", "entities": ["person_name"]}
+{"text": "Name: Anita R. Desai\nStatus: active", "entities": ["person_name"]}
+{"text": "Patient Name - see file. Patient Name: Tomas O'Brien, age 40", "entities": ["person_name"]}
+{"text": "first_name=\"meera\", last_name=\"iyer\"", "entities": ["person_name", "person_name"]}
+{"text": "Dear Mr. Vikram Nair, your order has shipped.", "entities": ["person_name"]}
+{"text": "Please ask Dr Farah Khan about the results", "entities": ["person_name"]}
+{"text": "Shri Mohan Lal and Smt. Kamla Devi will attend", "entities": ["person_name", "person_name"]}
+{"text": "Hi, my name is Joanna Clarke and I need help", "entities": ["person_name"]}
+{"text": "नाम: सीता वर्मा\nफ़ॉर्म जमा करें", "entities": ["person_name"]}
+{"text": "मेरा नाम अमित गुप्ता है", "entities": ["person_name"]}
+{"text": "श्रीमती कमला देवी को बुलाओ", "entities": ["person_name"]}
+{"text": "mera naam Suresh Yadav hai", "entities": ["person_name"]}
+{"text": "NAME: ARJUN MEHTA", "entities": ["person_name"]}
+{"text": "Beneficiary name: Lakshmi Narayanan; amount 500", "entities": ["person_name"]}
+{"text": "Account holder name: ravi shankar pillai", "entities": ["person_name"]}
+{"text": "Prof. K. Subramanian signed the form", "entities": ["person_name"]}
+{"text": "Contact name: Jean-Luc Moreau", "entities": ["person_name"]}
+{"text": "Ship to Flat 12B, Green Residency, MG Road, Bengaluru 560001", "entities": ["postal_address"]}
+{"text": "Address: H.No. 45, Gali 3, Laxmi Nagar, Delhi - 110092", "entities": ["postal_address"]}
+{"text": "Address:\nPlot 7, Sector 21\nNear City Park\nGurugram, Haryana 122016", "entities": ["postal_address"]}
+{"text": "221 Shivaji Marg, Pune, Maharashtra 411 005", "entities": ["postal_address"]}
+{"text": "पता: मकान नंबर 12, गांधी मार्ग, जयपुर 302001", "entities": ["postal_address"]}
+{"text": "He lives at 742 Maple Street, Springfield, IL 62704 now", "entities": ["postal_address"]}
+{"text": "Send it to 1600 W Lake Ave Apt 4, Seattle, WA 98109-1234.", "entities": ["postal_address"]}
+{"text": "Mail: P.O. Box 881, Austin, TX 78701", "entities": ["postal_address"]}
+{"text": "{\"address\": \"18 Church Street, Kochi, Kerala 682001\"}", "entities": ["postal_address"]}
+{"text": "Mr. Dev Anand Rao, 14 Temple Road, Chennai 600004", "entities": ["person_name", "postal_address"]}
+{"text": "Shop No 4, Station Road, Pin: 400050", "entities": ["postal_address"]}
+{"text": "name: Build and test\non: push", "entities": []}
+{"text": "      - name: Install Rust\n        run: make", "entities": []}
+{"text": "{\"name\": \"sekisho\", \"version\": \"0.2.1\"}", "entities": []}
+{"text": "{\"name\": \"@scope/web-app\", \"private\": true}", "entities": []}
+{"text": "Product name: Red Ceramic Mug", "entities": []}
+{"text": "product_name = \"Trail Runner\"", "entities": []}
+{"text": "{\"name\": \"Wireless Charger Pro\", \"price\": 20}", "entities": []}
+{"text": "file name: Quarterly Report.pdf", "entities": []}
+{"text": "filename: Holiday Photos.zip", "entities": []}
+{"text": "Company name: Blue Harbor Partners", "entities": []}
+{"text": "name: Acme Technologies Pvt Ltd", "entities": []}
+{"text": "customer_name: str", "entities": []}
+{"text": "customer_name: string | null", "entities": []}
+{"text": "customer_name = row.customer_name", "entities": []}
+{"text": "customer_name = get_name(row)", "entities": []}
+{"text": "let first_name = String::new();", "entities": []}
+{"text": "SELECT first_name, last_name FROM customers", "entities": []}
+{"text": "obj.name = Some Value", "entities": []}
+{"text": "I drank a Dr. Pepper in Sri Lanka", "entities": []}
+{"text": "Turn left on Elm Dr South and stop", "entities": []}
+{"text": "Open the MS Word file", "entities": []}
+{"text": "class name: UserAccount", "entities": []}
+{"text": "Priya Sharma wrote the release notes", "entities": []}
+{"text": "host name: Web Server One", "entities": []}
+{"text": "फ़ाइल का नाम: report.pdf", "entities": []}
+{"text": "The road map has 560001 rows", "entities": []}
+{"text": "Order 411001 left the warehouse in Pune", "entities": []}
+{"text": "Sector 12 sold 302001 units", "entities": []}
+{"text": "Main Street traffic rose. Invoice 400001 is due", "entities": []}
+{"text": "The pin code for Bengaluru starts at 560001", "entities": []}
+{"text": "#560001 fixed the layout on the Main page", "entities": []}
+{"text": "Paid Rs 250000 for the Road project", "entities": []}
+{"text": "SELECT * FROM t WHERE state = 'CA' LIMIT 10000", "entities": []}
+{"text": "Model CA 90210 has 3 ports", "entities": []}
+{"text": "commit 482913 in block A of the main loop", "entities": []}
+{"text": "let layout = 640480; // Main Block", "entities": []}
+{"text": "Meet at 12 Downing Street tomorrow", "entities": []}

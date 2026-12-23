@@ -32,9 +32,9 @@ directory (`~/.sekisho`) or the operating system account that owns them.
 - **Taint is per session.** One untrusted page makes the rest of the session cautious.
 - **Redacted personal data still marks a session sensitive.** One email address on a web page is enough to make later writes ask
   under the `starter` policy. Set `data: {default: allow, secret: block}` if that costs too many approvals.
-- **Names and postal addresses are not detected.** Only values with a recognisable format are.
+- **Names and postal addresses are off by default,** and found only by labels, titles and address shape. See [names](names.md).
 - **Images, audio, archives and binaries are not inspected.** A skill that contains an unreadable file is `incomplete`, never `clean`.
-- **P2X covers Python,** in files and notebooks. Notebook lines that start with `!`, reflection, dynamic imports and flows between processes are missed.
+- **P2X covers Python, TypeScript and JavaScript.** For the last two see [typescript](typescript.md). In Python, notebook lines that start with `!`, reflection, dynamic imports and flows between processes are missed.
 - **The audit log shows edits, deletions, reordering and truncation**, but not a rollback of the whole database or the removal of a
   whole session. ACS clients receive the chain head with each answer and can keep it as an outside witness.
 
@@ -47,13 +47,19 @@ influence the text of a finding and so Jev's answer; the worst result is a wrong
 ## ACS coverage
 
 The Guardian implements the ACS v0.1.0 handshake, signing (HMAC-SHA256), replay protection, audit chain, and these hooks:
-`sessionStart`, `agentTrigger`, `userMessage`, `agentResponse`, `knowledgeRetrieval`, `memoryContextRetrieval`, `memoryStore`,
-`toolCallRequest`, `toolCallResult`, `skillRegister`, `skillLoad`, `subagentStart`, `sessionEnd`, `system/ping`.
+`sessionStart`, `turnStart`, `turnEnd`, `agentTrigger`, `userMessage`, `agentResponse`, `knowledgeRetrieval`, `memoryContextRetrieval`,
+`memoryStore`, `toolCallRequest`, `toolCallResult`, `skillRegister`, `skillLoad`, `skillUnload`, `subagentStart`, `subagentStop`,
+`preCompact`, `postCompact`, `sessionEnd`, `system/ping`.
+
+Taint and sensitivity belong to the session, so compaction does not clear them, however clean the summary looks. ACS allows no refusal of
+`postCompact`, so a summary that would be withheld is replaced. `turnEnd` and `subagentStop` can only be recorded: a threat in their summary
+taints the session and is named in the answer. A subagent that stops passes its own taint and sensitivity to the parent, and one that this
+Guardian does not know counts as tainted.
 
 Tests validate its messages against the published schemas and signing vectors. There is no official conformance suite yet, so this is
-not a conformance claim. Known differences from ACS-Core: it never answers `defer`; it does not serve `turnStart`, `turnEnd`, `preCompact`,
-`postCompact`, `subagentStop` or `skillUnload`; the client supplies a skill's digest, so a dishonest client can claim any; and `protocols/MCP/*` is not served because
-the MCP proxy covers that path.
+not a conformance claim. Known differences from ACS-Core: it never answers `defer`; it allows every `turnStart` and `preCompact`; it does not
+compare the chain hashes in `postCompact` with its own; the client supplies a skill's digest, so a dishonest client can claim any; and
+`protocols/MCP/*` is not served because the MCP proxy covers that path.
 
 A skill's digest is the SHA-256 of the RFC 8785 JSON object that maps each package path to its file hash. It is the `package_hash` in
 `sekisho scan skills --format json`.

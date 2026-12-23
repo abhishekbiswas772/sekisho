@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Evidence, signed policies and inventory · Sekisho</title>
+<meta name="description" content="Sekisho documentation: signed audit export, signed policies, memory writes and an inventory.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/evidence.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Evidence, signed policies and inventory</h1>
+<p>Signed audit export, signed policies, memory writes and an inventory.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html" aria-current="page">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<h2 id="export-the-audit-log">Export the audit log</h2>
+<pre><code class="language-sh">sekisho audit export --output log.json                 # everything
+sekisho audit export --session ID --output log.json    # one session</code></pre>
+<p>The file holds the audit entries, the head of each chain, the version of the policy given with <code>--policy</code>, the Sekisho version, the time, and a signature. Each decision in it also names the policy version that was used. It holds no arguments and no content, but it does hold session IDs, agent and tool names, and the account name of whoever answered an approval.</p>
+<p>The first export makes an Ed25519 key in <code>~/.sekisho/signing-key</code>, readable only by you, and prints its fingerprint. A log that does not verify is not exported, because a signature would hide the damage.</p>
+<p>Check the file on any machine. No state directory is needed:</p>
+<pre><code class="language-sh">sekisho audit check log.json --key FINGERPRINT</code></pre>
+<div class="table-wrap"><table><thead><tr><th>Exit code</th><th>Meaning</th></tr></thead><tbody><tr><td>0</td><td>The chains and the signature are intact, and the key is the one you named</td></tr><tr><td>1</td><td>The file was changed, or another key signed it</td></tr><tr><td>3</td><td>The file is intact, but you did not pass <code>--key</code>, so the signer is unknown</td></tr></tbody></table></div>
+<p>Anyone can make a key and sign a made-up log. Get the fingerprint from the person who exported the log, not from the file.</p>
+<p>What a check does not prove:</p>
+<ul><li>That the log is complete. Whoever holds the state directory can leave out a session, or put back an old copy of the whole database.</li><li>The time. It comes from the clock of the exporting machine.</li><li>That the log is true, if the exporting account was taken over. That account can read the key.</li></ul>
+</section>
+<section>
+<h2 id="signed-policies">Signed policies</h2>
+<pre><code class="language-sh">sekisho policy sign policy.yaml --output policy.signed.json
+export SEKISHO_POLICY_KEY=FINGERPRINT
+sekisho guard --policy policy.signed.json</code></pre>
+<p><code>SEKISHO_POLICY_KEY</code> works for every command that takes a policy, for the hook and for the Python SDK. While it is set, a policy file must carry a signature by that key; an unsigned file is refused. Built-in policies are part of the program and still load. A wrong key, a changed file or a missing variable is an error, and nothing starts.</p>
+<p>A relative <code>root</code> starts at the folder of the signed file. Keep it where the original would be, or use absolute paths.</p>
+<ul><li>Sign on another machine or account than the one the agent runs on. An agent running as your user can read the key and sign its own policy. <code>coding-agent</code> asks before <code>sekisho policy sign</code>, but that is a pattern, not a boundary.</li><li>An agent that can change the environment of the guard can also change <code>SEKISHO_POLICY_KEY</code>. For the Claude Code hook, set it where the agent cannot write.</li><li>An older policy signed by the same key still loads. There is no expiry and no revocation; use a new key to rule out old files.</li><li>Nothing is downloaded. Bringing the file to a machine is up to you.</li></ul>
+</section>
+<section>
+<h2 id="inventory">Inventory</h2>
+<pre><code class="language-sh">sekisho inventory . --output bom.json</code></pre>
+<p>This lists what it finds in a project as CycloneDX 1.6 JSON:</p>
+<div class="table-wrap"><table><thead><tr><th>Component</th><th>Facts</th></tr></thead><tbody><tr><td>Agent skills</td><td>Name, path, package hash, capabilities, hosts</td></tr><tr><td>MCP servers in <code>.mcp.json</code>, <code>mcp.json</code> and <code>claude_desktop_config.json</code></td><td>Name, program, package, whether an exact version is pinned, transport, address</td></tr><tr><td>LLM SDKs that Python code imports</td><td>Name, and the files that import them</td></tr></tbody></table></div>
+<p>Nothing is started, imported or fetched. Environment values, headers and other arguments are never copied. Of an address only the scheme, host and port are shown. A package that is given as a URL is shown as <code>(not a plain package name)</code>, because it may hold a password.</p>
+<p>The command exits with 3, and marks the list <code>incomplete</code>, if something could not be read. Even a complete run is marked <code>unknown</code>, because it does not see MCP servers configured elsewhere, SDKs loaded with <code>importlib</code>, other languages, installed SDK versions or models. Virtual environments, <code>node_modules</code> and build output are left out.</p>
+</section>
+<section>
+<h2 id="writes-to-agent-memory">Writes to agent memory</h2>
+<p>What an agent stores in its memory is trusted in later sessions, so a web page that gets a sentence in there keeps working. The policy key <code>memory_write</code> decides such writes:</p>
+<div class="table-wrap"><table><thead><tr><th>Value</th><th>Meaning</th></tr></thead><tbody><tr><td><code>allow</code></td><td>No extra check. The default when the key is missing</td></tr><tr><td><code>ask_if_tainted</code></td><td>Ask once the session has seen untrusted content. The built-in policies use this</td></tr><tr><td><code>ask</code></td><td>Always ask</td></tr><tr><td><code>deny</code></td><td>Always deny</td></tr></tbody></table></div>
+<p>It applies to the ACS step <code>memoryStore</code>, and to write and delete tools whose path is a memory location: <code>MEMORY.md</code>, <code>.claude/projects/*/memory/</code>, <code>.claude/agent-memory/</code>, <code>.claude/agent-memory-local/</code>, <code>.codex/memories/</code>, <code>.codeium/windsurf/memories/</code>, <code>.serena/memories/</code> and <code>memory-bank/</code>. It can only make a decision stricter: <code>MEMORY.md</code> and <code>.claude/</code> are also protected paths, so <code>protected_action</code> holds for them whatever <code>memory_write</code> says.</p>
+<p>For <code>memoryStore</code>, the approval shows the entry after redaction and covers exactly that entry, once. If the client puts a value that changes, such as a time, into the payload, each resend is a new request.</p>
+<p>Shell commands that write to these places, and memory kept by an MCP server, are not recognised as memory. List such MCP tools in the policy with <code>action: ask</code>.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

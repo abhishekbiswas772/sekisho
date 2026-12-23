@@ -7,6 +7,7 @@ mod entity;
 mod intent;
 mod lexicon;
 mod markup;
+mod people;
 mod phrase;
 mod text;
 
@@ -49,10 +50,12 @@ pub enum Entity {
     Email,
     Upi,
     Phone,
+    PersonName,
+    PostalAddress,
 }
 
 impl Entity {
-    pub const ALL: [Entity; 12] = [
+    pub const ALL: [Entity; 14] = [
         Self::Secret,
         Self::Gstin,
         Self::Iban,
@@ -65,6 +68,8 @@ impl Entity {
         Self::Email,
         Self::Upi,
         Self::Phone,
+        Self::PersonName,
+        Self::PostalAddress,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -81,7 +86,14 @@ impl Entity {
             Self::Email => "email",
             Self::Upi => "upi",
             Self::Phone => "phone",
+            Self::PersonName => "person_name",
+            Self::PostalAddress => "postal_address",
         }
+    }
+
+    /// Found by wording and shape alone, by `find_people` and not by `find_entities`. Acted on only when a policy names it.
+    pub fn is_guess(self) -> bool {
+        matches!(self, Self::PersonName | Self::PostalAddress)
     }
 }
 
@@ -129,6 +141,11 @@ pub fn scan(text: &str, channel: Channel) -> Vec<Signal> {
 /// Secrets and PII, sorted by position, never overlapping. Every signal has a span and an entity.
 pub fn find_entities(text: &str) -> Vec<Signal> {
     entity::find(text)
+}
+
+/// Personal names and postal addresses, sorted by position, never overlapping. Expect misses and false alarms.
+pub fn find_people(text: &str) -> Vec<Signal> {
+    people::find(text)
 }
 
 /// Replace each entity signal's span with `[REDACTED_<ENTITY>]`.

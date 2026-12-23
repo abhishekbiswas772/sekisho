@@ -3,44 +3,44 @@
 //! Scanned code is parsed, never imported or run.
 
 mod calls;
-mod catalog;
-mod files;
-mod flow;
+pub mod catalog;
+pub mod files;
+pub mod flow;
+mod imports;
 mod notebook;
 mod project;
+pub mod report;
 mod solve;
 mod walk;
 
 pub use files::{Skips, left_out};
-use flow::{Family, Taint};
+pub use imports::{Imports, sdk_imports};
 use project::Project;
 use regex::Regex;
+use report::{Quotes, Rules, clip, report};
 use ruff_python_ast::ModModule;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_parser::{Mode, ParseOptions, lexer, parse_unchecked};
 use sekisho_core::Severity;
-use sekisho_core::finding::{Confidence, Finding};
-use solve::{Hit, Source, State, solve};
+use sekisho_core::finding::Finding;
+use solve::solve;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::LazyLock;
-use time::macros::format_description;
-use time::{Date, Duration, OffsetDateTime};
+use time::{Date, OffsetDateTime};
 
-const MAX_FILE: usize = 2_000_000;
+pub const MAX_FILE: usize = 2_000_000;
 /// Syntax trees take many times the size of the source.
-const MAX_TOTAL: usize = 48_000_000;
+pub const MAX_TOTAL: usize = 48_000_000;
 /// Nesting of the syntax tree. The stack below is sized for far more, in debug builds too.
 const MAX_DEPTH: u32 = 1500;
 const STACK: usize = 512 << 20;
-/// The longest an inline suppression may still run.
-const MAX_IGNORE_DAYS: i64 = 180;
-const RULE: &str = "SEK-P2X-900";
+pub const RULE: &str = "SEK-P2X-900";
 /// Message of the only finding when a tree holds no Python at all.
 pub const NO_PYTHON: &str = "no Python files found";
 
-fn incomplete(path: &str, line: usize, why: impl Into<String>) -> Finding {
+pub fn incomplete(path: &str, line: usize, why: impl Into<String>) -> Finding {
     Finding::new(RULE, "incomplete", Severity::Medium, path, line, why).incomplete()
 }
 
@@ -51,7 +51,8 @@ pub fn scan_path(root: &Path) -> Vec<Finding> {
 
 /// Scans a file or a directory tree. Symlinks that lead out of the tree are reported, not followed.
 pub fn scan_path_with(root: &Path, skips: Skips) -> Vec<Finding> {
-    let mut files = files::collect(root, skips);
+    let (mut files, unwalked) = files::collect(root, skips, &files::PYTHON);
+    files.follow(unwalked);
     files.findings.extend(scan_sources(&files.sources));
     files.findings
 }
@@ -105,7 +106,8 @@ fn analyse(files: &BTreeMap<String, String>, today: Date) -> Vec<Finding> {
         let more = if modules.len() > 1 { format!(" (and in {} more files)", modules.len() - 1) } else { String::new() };
         findings.push(incomplete(&project.modules[modules[0] as usize].path, 0, format!("{why}{more}")));
     }
-    findings.extend(report(&project, &state, today));
+    let routes = state.hits.iter().flatten().map(|((source, hit), taint)| (*source, hit, taint));
+    findings.extend(report(routes, &state.sources, &project, &RULES, today));
     findings
 }
 
@@ -210,7 +212,21 @@ fn depth(text: &str) -> u32 {
     }
 }
 
-const RULES: [(&str, &str, &str); flow::FAMILIES] = [
+impl Quotes for Project<'_> {
+    fn path(&self, module: u32) -> &str {
+        &self.modules[module as usize].path
+    }
+
+    fn line_text(&self, module: u32, line: u32) -> &str {
+        self.modules[module as usize].line_text(line)
+    }
+
+    fn func(&self, func: u32) -> &str {
+        &self.funcs[func as usize].name
+    }
+}
+
+const RULES: Rules = [
     ("SEK-P2X-CMD-001", "P2CMD", "Offer typed tools, or run a fixed executable through sekisho.sinks.run_command with argument patterns."),
     ("SEK-P2X-CODE-001", "P2CODE", "Never evaluate model output in this process. Parse data with json.loads; run code only in an isolated sandbox."),
     ("SEK-P2X-SQL-001", "P2SQL", "Use fixed queries with bound parameters, or sekisho.sinks.check_sql with a table allowlist and a read-only role."),
@@ -219,84 +235,3 @@ const RULES: [(&str, &str, &str); flow::FAMILIES] = [
     ("SEK-P2X-WEB-001", "P2WEB", "Pass model output as an autoescaped template variable, or sanitize it with an allowlist."),
     ("SEK-P2X-MAIL-001", "P2MAIL", "Check recipients with sekisho.sinks.check_email and use a fixed template."),
 ];
-
-fn confidence(source: &Source, hit: &Hit, taint: &Taint) -> Confidence {
-    if !source.controllable || hit.weak > 1 {
-        Confidence::Low
-    } else if source.guess || hit.weak > 0 || taint.partial & hit.family.bit() != 0 {
-        Confidence::Medium
-    } else {
-        Confidence::High
-    }
-}
-
-/// Source, sink, and what happened to the value in between.
-type Route<'r> = (u32, &'r Hit, &'r Taint);
-
-/// One finding per sink, for the worst of the routes that lead there.
-fn report(project: &Project, state: &State, today: Date) -> Vec<Finding> {
-    let mut sinks: BTreeMap<(Family, u32, u32), Vec<Route>> = BTreeMap::new();
-    for ((source, hit), taint) in state.hits.iter().flatten() {
-        sinks.entry((hit.family, hit.module, hit.line)).or_default().push((*source, hit, taint));
-    }
-    let mut out = Vec::new();
-    for ((family, module, line), routes) in sinks {
-        let (rule, category, fix) = RULES[family as usize];
-        let module = &project.modules[module as usize];
-        let code = module.line_text(line);
-        let rank = |r: &&Route| (std::cmp::Reverse(confidence(&state.sources[r.0 as usize], r.1, r.2)), r.2.via.len(), r.0);
-        let Some((id, hit, taint)) = routes.iter().min_by_key(rank) else { continue };
-        let source = &state.sources[*id as usize];
-        let confidence = confidence(source, hit, taint);
-        let note = if !source.controllable {
-            " The prompt looks constant, so an attacker may not control it."
-        } else if source.guess {
-            " The source was recognised by its name or decorator only."
-        } else if taint.partial & family.bit() != 0 {
-            " A check on the way helps but does not settle it."
-        } else if hit.weak > 0 {
-            " Impact depends on how the call uses it."
-        } else {
-            ""
-        };
-        let severity = match confidence {
-            Confidence::High => Severity::High,
-            Confidence::Medium => Severity::Medium,
-            Confidence::Low => Severity::Low,
-        };
-        let place = |m: u32| &project.modules[m as usize].path;
-        let mut trace = vec![format!("source {}:{} {}", place(source.module), source.line, clip(&source.name))];
-        trace.extend(taint.via.iter().map(|s| {
-            let how = if s.returned { "returned by" } else { "passed to" };
-            format!("step   {}:{} {how} {}()", place(s.module), s.line, clip(&project.funcs[s.func as usize].name))
-        }));
-        trace.push(format!("sink   {}:{line} {}", module.path, clip(&hit.name)));
-        let mut finding =
-            Finding::new(rule, category, severity, module.path.clone(), line as usize, format!("model output reaches {}.{note}", clip(&hit.name)));
-        finding = finding.evidence(clip(code)).fix(fix);
-        (finding.confidence, finding.trace) = (confidence, trace);
-        match suppression(code, rule, today) {
-            Some((owner, until)) if until <= today + Duration::days(MAX_IGNORE_DAYS) => {
-                finding.severity = Severity::Low;
-                finding.message = format!("suppressed by {} until {until}: {}", clip(owner), finding.message);
-            }
-            Some(_) => finding.message += &format!(" Its suppression was refused: it runs for more than {MAX_IGNORE_DAYS} days."),
-            None => {}
-        }
-        out.push(finding);
-    }
-    out
-}
-
-fn clip(text: &str) -> String {
-    text.chars().take(200).collect()
-}
-
-/// Owner and last day of `# sekisho: ignore[RULE] owner=name until=YYYY-MM-DD` on the sink line, unless it has expired.
-fn suppression<'t>(line: &'t str, rule: &str, today: Date) -> Option<(&'t str, Date)> {
-    static IGNORE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"#\s*sekisho:\s*ignore\[([\w-]+)\]\s+owner=(\S+)\s+until=([0-9]{4}-[0-9]{2}-[0-9]{2})(?:\s|$)").expect("static pattern"));
-    let m = IGNORE.captures(line).filter(|m| &m[1] == rule)?;
-    let until = Date::parse(&m[3], format_description!("[year]-[month]-[day]")).ok()?;
-    (until >= today).then_some((m.get(2)?.as_str(), until))
-}

@@ -29,6 +29,9 @@ pub struct Finding {
     pub trace: Vec<String>,
     /// Something could not be read, so the scan cannot be called clean.
     pub incomplete: bool,
+    /// Accepted in a baseline: shown, but without effect on the verdict.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub known: bool,
 }
 
 impl Finding {
@@ -45,6 +48,7 @@ impl Finding {
             remediation: "",
             trace: Vec::new(),
             incomplete: false,
+            known: false,
         }
     }
 
@@ -107,13 +111,13 @@ impl Verdict {
     }
 }
 
-/// Incomplete is never clean. Block outranks incomplete: a known problem is reported even if the scan was partial.
+/// Incomplete is never clean, known or not. Block outranks incomplete: a known problem is reported even if the scan was partial.
 pub fn verdict(findings: &[Finding], block_at: Severity) -> Verdict {
-    if findings.iter().any(|f| !f.incomplete && f.severity >= block_at) {
+    if findings.iter().any(|f| !f.known && !f.incomplete && f.severity >= block_at) {
         Verdict::Block
     } else if findings.iter().any(|f| f.incomplete) {
         Verdict::Incomplete
-    } else if findings.iter().any(|f| f.severity >= Severity::Low) {
+    } else if findings.iter().any(|f| !f.known && f.severity >= Severity::Low) {
         Verdict::Review
     } else {
         Verdict::Clean
@@ -138,7 +142,14 @@ fn ordered(findings: &[Finding]) -> Vec<&Finding> {
 pub fn table(findings: &[Finding], show_info: bool) -> String {
     let mut out = Vec::new();
     for f in ordered(findings).into_iter().filter(|f| show_info || f.severity > Severity::Info) {
-        out.push(format!("{:<8} {}  {}:{}  {}", f.severity.as_str().to_uppercase(), f.rule, safe(&f.path, 300), f.line, safe(&f.message, 300)));
+        out.push(format!(
+            "{:<8} {}  {}:{}  {}",
+            if f.known { "KNOWN".into() } else { f.severity.as_str().to_uppercase() },
+            f.rule,
+            safe(&f.path, 300),
+            f.line,
+            safe(&f.message, 300)
+        ));
         if !f.evidence.is_empty() {
             out.push(format!("         > {}", safe(&f.evidence, 160)));
         }
@@ -154,10 +165,14 @@ pub fn table(findings: &[Finding], show_info: bool) -> String {
 pub fn plan(findings: &[Finding], verdict: Verdict) -> String {
     let code = |text: &str| format!("`{}`", safe(text, 300).replace('`', "'"));
     let plain = |text: &str| safe(text, 300).replace(['<', '>', '`', '[', ']', '*', '|'], " ");
-    let todo: Vec<_> = ordered(findings).into_iter().filter(|f| f.severity > Severity::Info || f.incomplete).collect();
+    let todo: Vec<_> = ordered(findings).into_iter().filter(|f| !f.known && (f.severity > Severity::Info || f.incomplete)).collect();
     let mut out = format!("# Sekisho report\n\nVerdict: **{}**. {} to fix or review.\n", verdict.as_str(), todo.len());
+    let known = findings.iter().filter(|f| f.known).count();
+    if known > 0 {
+        out += &format!("\nNot listed: {known} known findings from the baseline.\n");
+    }
     if todo.is_empty() {
-        return out + "\nNothing known was found. This does not prove that the project is safe.\n";
+        return out + if known > 0 { "\nNothing new was found.\n" } else { "\nNothing known was found. This does not prove that the project is safe.\n" };
     }
     let count = |s| todo.iter().filter(|f| f.severity == s).count();
     let levels = [Severity::Critical, Severity::High, Severity::Medium, Severity::Low];
@@ -216,6 +231,9 @@ pub fn to_sarif(findings: &[Finding]) -> Value {
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.path.strip_prefix("./").unwrap_or(&f.path)}, "region": {"startLine": f.line.max(1)}}}],
             "properties": {"severity": f.severity, "confidence": f.confidence, "trace": trace},
         }));
+        if f.known {
+            results.last_mut().expect("just added")["baselineState"] = "unchanged".into();
+        }
     }
     json!({"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{
         "tool": {"driver": {"name": "sekisho", "version": env!("CARGO_PKG_VERSION"), "rules": rules.into_values().collect::<Vec<_>>()}},

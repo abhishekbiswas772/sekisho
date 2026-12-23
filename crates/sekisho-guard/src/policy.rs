@@ -2,12 +2,14 @@
 //!
 //! Combination is tighten-only: every check may raise the disposition, none may lower it.
 
+use crate::limits::{Budget, Limits};
+use crate::signed;
 use crate::sinks::{self, CommandRules, SinkViolation, SqlDialect};
 use crate::value::{long_numbers, map_values, out_of_range, strings, too_deep};
 use regex::Regex;
 use sekisho_core::Severity;
 use sekisho_core::canon::sha256_hex;
-use sekisho_core::sense::{Channel, Entity, Signal, decoded_segments, find_entities, normalize, redact, scan, strip_control, strip_hidden};
+use sekisho_core::sense::{Channel, Entity, Signal, decoded_segments, find_entities, find_people, normalize, redact, scan, strip_control, strip_hidden};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -33,6 +35,12 @@ const PROTECTED: &[&str] = &[
     "sekisho.lock.json",
     "sekisho.mcp.lock.json",
     ".codex/config.toml",
+    ".codex/hooks.json",
+    ".gemini/settings.json",
+    ".opencode/**",
+    ".config/opencode/**",
+    "opencode.json",
+    "opencode.jsonc",
     ".github/copilot-instructions.md",
     ".vscode/tasks.json",
     ".envrc",
@@ -57,6 +65,21 @@ const PROTECTED: &[&str] = &[
     "crontab",
     ".config/autostart/**",
 ];
+
+/// Files that an agent reads back in later sessions. Same syntax as PROTECTED.
+const MEMORY: &[&str] = &[
+    "MEMORY.md",
+    ".claude/projects/*/memory/**",
+    ".claude/agent-memory/**",
+    ".claude/agent-memory-local/**",
+    ".codex/memories/**",
+    ".codeium/windsurf/memories/**",
+    ".serena/memories/**",
+    "memory-bank/**",
+];
+
+/// Fingerprint of the only key whose signed policies may be loaded. While it is set, an unsigned policy file is refused.
+pub const POLICY_KEY: &str = "SEKISHO_POLICY_KEY";
 
 /// Arguments that hold file or message bodies, not paths.
 const PROSE_ARGS: &[&str] = &["content", "body", "text", "old_string", "new_string", "new_source"];
@@ -165,6 +188,16 @@ enum BlockAt {
     Never,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MemoryWrite {
+    #[default]
+    Allow,
+    AskIfTainted,
+    Ask,
+    Deny,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "String")]
 struct Search(Regex);
@@ -271,6 +304,7 @@ pub struct Tool {
     pub(crate) data_classes: Vec<String>,
     irreversible: bool,
     max_calls: Option<u64>,
+    pub(crate) budget: Option<Budget>,
     allow_data: Vec<Entity>,
     /// None: arguments are not constrained.
     args: Option<BTreeMap<String, Arg>>,
@@ -289,6 +323,7 @@ struct RawTool {
     #[serde(default)]
     irreversible: bool,
     max_calls: Option<u64>,
+    budget: Option<Budget>,
     #[serde(default)]
     allow_data: Vec<Entity>,
     args: Option<BTreeMap<String, Map<String, Value>>>,
@@ -300,6 +335,12 @@ impl Tool {
         let raw = RawTool::deserialize(data).map_err(|e| PolicyError(format!("tools[{name}]: {e}")))?;
         if raw.action == Disposition::Modify {
             return invalid(format!("tools[{name}].action must be allow, ask or deny"));
+        }
+        if let (Some(budget), Some(args)) = (&raw.budget, &raw.args)
+            && !args.contains_key(&budget.arg)
+            && !args.contains_key("*")
+        {
+            return invalid(format!("tools[{name}].budget: {} is not in args", budget.arg));
         }
         let args = raw.args.map(|args| {
             args.into_iter()
@@ -316,6 +357,7 @@ impl Tool {
             data_classes: raw.data_classes,
             irreversible: raw.irreversible,
             max_calls: raw.max_calls,
+            budget: raw.budget,
             allow_data: raw.allow_data,
         })
     }
@@ -344,6 +386,8 @@ struct Raw {
     trifecta: Disposition,
     #[serde(default = "deny")]
     protected_action: Disposition,
+    #[serde(default)]
+    memory_write: MemoryWrite,
     #[serde(default = "five_minutes")]
     approval_ttl_seconds: u64,
     #[serde(default)]
@@ -355,6 +399,11 @@ struct Raw {
     #[serde(default)]
     tools: Vec<Value>,
     skills_lockfile: Option<String>,
+    max_steps: Option<u64>,
+    max_calls_per_minute: Option<u64>,
+    max_repeats: Option<u64>,
+    #[serde(default = "ask")]
+    on_limit: Disposition,
 }
 
 fn ask() -> Disposition {
@@ -375,6 +424,8 @@ pub struct State {
     pub tainted: bool,
     pub sensitive: bool,
     pub calls: u64,
+    /// Sum of the tool's budget argument, in millionths.
+    pub spent: i64,
     pub ceiling: Option<Vec<String>>,
 }
 
@@ -386,12 +437,22 @@ pub struct Policy {
     trifecta: Disposition,
     protected_action: Disposition,
     protected_paths: Vec<String>,
+    memory_write: MemoryWrite,
     approval_ttl: u64,
     block_at: HashMap<Channel, BlockAt>,
     data: BTreeMap<Entity, DataAction>,
     tools: Vec<Tool>,
     skills_lockfile: Option<PathBuf>,
+    pub(crate) limits: Limits,
 }
+
+const BUILT_IN: [(&str, &str); 5] = [
+    ("starter", include_str!("../policies/starter.yaml")),
+    ("coding-agent", include_str!("../policies/coding-agent.yaml")),
+    ("support-agent", include_str!("../policies/support-agent.yaml")),
+    ("data-analyst", include_str!("../policies/data-analyst.yaml")),
+    ("mcp-client", include_str!("../policies/mcp-client.yaml")),
+];
 
 enum Refusal {
     Deny(String),
@@ -405,20 +466,41 @@ impl From<SinkViolation> for Refusal {
 }
 
 impl Policy {
-    /// `source` is the name of a built-in policy or a file path.
+    pub fn is_built_in(name: &str) -> bool {
+        BUILT_IN.iter().any(|(built_in, _)| *built_in == name)
+    }
+
+    /// `source` is the name of a built-in policy or a file path. A signed policy file needs its key in SEKISHO_POLICY_KEY.
     pub fn load(source: &str) -> Result<Self, PolicyError> {
+        let key = std::env::var_os(POLICY_KEY).map(|key| key.to_string_lossy().into_owned());
+        Self::load_with_key(source, key.as_deref())
+    }
+
+    pub fn load_with_key(source: &str, key: Option<&str>) -> Result<Self, PolicyError> {
         let failed = |e: &dyn std::fmt::Display| PolicyError(format!("cannot read policy {source}: {e}"));
-        let (text, base) = match source {
-            "starter" => (include_str!("../policies/starter.yaml").to_string(), Path::new(".")),
-            "coding-agent" => (include_str!("../policies/coding-agent.yaml").to_string(), Path::new(".")),
-            _ => (std::fs::read_to_string(source).map_err(|e| failed(&e))?, Path::new(source).parent().unwrap_or(Path::new("."))),
+        let built_in = BUILT_IN.iter().find(|(name, _)| *name == source);
+        let (text, base) = match built_in {
+            Some((_, text)) => (text.to_string(), Path::new(".")),
+            None => (std::fs::read_to_string(source).map_err(|e| failed(&e))?, Path::new(source).parent().unwrap_or(Path::new("."))),
         };
-        let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).map_err(|e| failed(&e))?;
-        let mut policy = Self::from_value(to_json(yaml)?, base.into())?;
-        if !matches!(source, "starter" | "coding-agent") {
+        // With a key set, the content of the file must not be able to choose that it needs no signature.
+        let text = if built_in.is_none() && (key.is_some() || source.ends_with(".signed.json")) {
+            let key = key.ok_or_else(|| failed(&format!("it is signed; set {POLICY_KEY} to the fingerprint of the key you trust")))?;
+            let signed = signed::open("policy", &text, Some(key)).map_err(|e| failed(&e))?;
+            signed.content.as_str().ok_or_else(|| failed(&"the signed content is not text"))?.to_string()
+        } else {
+            text
+        };
+        let mut policy = Self::from_yaml(&text, base).map_err(|e| failed(&e))?;
+        if built_in.is_none() {
             policy.protect(Path::new(source));
         }
         Ok(policy)
+    }
+
+    pub fn from_yaml(text: &str, base: &Path) -> Result<Self, PolicyError> {
+        let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(text).map_err(|e| PolicyError(e.to_string()))?;
+        Self::from_value(to_json(yaml)?, base.into())
     }
 
     /// Protect one file under the name given and under its real name.
@@ -441,15 +523,31 @@ impl Policy {
         if raw.version != 1 {
             return invalid("version must be 1");
         }
-        if [raw.unknown_tool, raw.trifecta, raw.protected_action].iter().any(|d| *d < Disposition::Ask) {
-            return invalid("unknown_tool, trifecta and protected_action must be ask or deny");
+        if [raw.unknown_tool, raw.trifecta, raw.protected_action, raw.on_limit].iter().any(|d| *d < Disposition::Ask) {
+            return invalid("unknown_tool, trifecta, protected_action and on_limit must be ask or deny");
+        }
+        if [raw.max_steps, raw.max_calls_per_minute, raw.max_repeats].contains(&Some(0)) {
+            return invalid("max_steps, max_calls_per_minute and max_repeats must be 1 or more");
         }
         if !(1..=86_400).contains(&raw.approval_ttl_seconds) {
             return invalid("approval_ttl_seconds must be 1 to 86400");
         }
         let default = raw.data.get("default").copied().unwrap_or(DataAction::Redact);
-        let mut rules: BTreeMap<Entity, DataAction> =
-            Entity::ALL.into_iter().map(|e| (e, if e == Entity::Secret { DataAction::Block } else { default })).collect();
+        let mut rules: BTreeMap<Entity, DataAction> = Entity::ALL
+            .into_iter()
+            .map(|e| {
+                (
+                    e,
+                    if e == Entity::Secret {
+                        DataAction::Block
+                    } else if e.is_guess() {
+                        DataAction::Allow
+                    } else {
+                        default
+                    },
+                )
+            })
+            .collect();
         for (key, action) in raw.data.iter().filter(|(key, _)| *key != "default") {
             let entity = Entity::deserialize(Value::from(key.as_str())).map_err(|e| PolicyError(format!("data: {e}")))?;
             rules.insert(entity, *action);
@@ -467,11 +565,13 @@ impl Policy {
             unknown_tool: raw.unknown_tool,
             trifecta: raw.trifecta,
             protected_action: raw.protected_action,
+            memory_write: raw.memory_write,
             protected_paths: PROTECTED.iter().map(|p| p.to_string()).chain(raw.protected_paths).collect(),
             approval_ttl: raw.approval_ttl_seconds,
             block_at: raw.block_at,
             data: rules,
             tools,
+            limits: Limits { max_steps: raw.max_steps, max_calls_per_minute: raw.max_calls_per_minute, max_repeats: raw.max_repeats, on_limit: raw.on_limit },
             skills_lockfile: raw.skills_lockfile.map(|p| base.join(expand_home(&p))),
             base,
         };
@@ -507,6 +607,7 @@ impl Policy {
                 data_classes: Vec::new(),
                 irreversible: false,
                 max_calls: None,
+                budget: None,
                 allow_data: Vec::new(),
                 args: None,
             }),
@@ -520,6 +621,15 @@ impl Policy {
     /// Whether policy treats this signal as sensitive data.
     pub(crate) fn sensitive(&self, signal: &Signal) -> bool {
         signal.entity.is_some_and(|e| self.data_action(e) != DataAction::Allow)
+    }
+
+    /// `find_entities`, and names and addresses if policy acts on them.
+    fn entities(&self, text: &str) -> Vec<Signal> {
+        let mut found = find_entities(text);
+        if Entity::ALL.into_iter().any(|e| e.is_guess() && self.data_action(e) != DataAction::Allow) {
+            found.extend(find_people(text));
+        }
+        found
     }
 
     // --- actions ---
@@ -550,19 +660,40 @@ impl Policy {
             self.constrain(&tool, specs, &mut checked, &mut d);
         }
         // On the original arguments: a protected name that links elsewhere is gone from the resolved path.
-        if matches!(tool.side_effect, SideEffect::Write | SideEffect::Delete | SideEffect::Unknown)
-            && let Some(path) = self.protected_hit(&tool, args)
-        {
-            d.tighten(self.protected_action, format!("protected_path: {path} controls agent or shell behaviour"));
+        if matches!(tool.side_effect, SideEffect::Write | SideEffect::Delete | SideEffect::Unknown) {
+            if let Some(path) = self.path_hit(&tool, args, &self.protected_paths) {
+                d.tighten(self.protected_action, format!("protected_path: {path} controls agent or shell behaviour"));
+            }
+            if let Some(path) = self.path_hit(&tool, args, MEMORY) {
+                self.check_memory(&path, state.tainted, &mut d);
+            }
         }
         d.value = Value::Object(checked);
         self.data_in_args(&tool, &mut d);
+        if let Some(budget) = &tool.budget {
+            budget.check(&tool.name, state.spent, self.limits.on_limit, &mut d);
+        }
         let sensitive = state.sensitive || !tool.data_classes.is_empty() || !d.signals.is_empty();
         if state.tainted && tool.side_effect != SideEffect::Read && sensitive {
             let to = if tool.irreversible { Disposition::Deny } else { self.trifecta };
             d.tighten(to, "lethal_trifecta: untrusted content, sensitive data and a consequential action meet in this session");
         }
         d
+    }
+
+    /// Whether `memory_write` can stop anything.
+    pub fn guards_memory(&self) -> bool {
+        self.memory_write != MemoryWrite::Allow
+    }
+
+    pub(crate) fn check_memory(&self, what: &str, tainted: bool, d: &mut Decision) {
+        let to = match self.memory_write {
+            MemoryWrite::Deny => Disposition::Deny,
+            MemoryWrite::Ask => Disposition::Ask,
+            MemoryWrite::AskIfTainted if tainted => Disposition::Ask,
+            _ => return,
+        };
+        d.tighten(to, format!("memory_write: {what} is agent memory, which later sessions trust"));
     }
 
     fn constrain(&self, tool: &Tool, specs: &BTreeMap<String, Arg>, args: &mut Map<String, Value>, d: &mut Decision) {
@@ -652,7 +783,8 @@ impl Policy {
         self.base.join(expand_home(root))
     }
 
-    fn protected_hit(&self, tool: &Tool, args: &Map<String, Value>) -> Option<String> {
+    /// The first argument that names a file matching one of the patterns, by its own name or by its real one.
+    fn path_hit(&self, tool: &Tool, args: &Map<String, Value>, patterns: &[impl AsRef<str>]) -> Option<String> {
         let specs = tool.args.as_ref();
         let kind = |key: &str| specs.and_then(|s| s.get(key)).map(|a| &a.kind);
         for (key, value) in args.iter().filter(|(key, _)| !PROSE_ARGS.contains(&key.as_str()) && !matches!(kind(key), Some(ArgKind::Text { .. }))) {
@@ -663,7 +795,7 @@ impl Policy {
             for text in strings(value) {
                 let path = expand_home(text);
                 let resolved = sinks::real_path(&root.join(&path)).ok();
-                if is_protected(&path, &self.protected_paths) || resolved.is_some_and(|p| is_protected(&p, &self.protected_paths)) {
+                if is_protected(&path, patterns) || resolved.is_some_and(|p| is_protected(&p, patterns)) {
                     return Some(text.chars().take(200).collect());
                 }
             }
@@ -677,7 +809,7 @@ impl Policy {
             let found: BTreeSet<_> = signals.iter().filter(|s| applies(s)).filter_map(|s| s.entity).filter(|e| self.data_action(*e) == wanted).collect();
             found.into_iter().map(Entity::as_str).collect::<Vec<_>>().join(", ")
         };
-        let mut found = entities_in(&d.value);
+        let mut found = self.entities_in(&d.value);
         found.retain(applies);
         if tool.side_effect != SideEffect::Read && strings(&d.value).iter().any(|t| scan(t, Channel::ModelOutput).iter().any(|s| s.category == "incomplete")) {
             d.tighten(Disposition::Ask, "incomplete: an argument could not be inspected in full");
@@ -692,12 +824,12 @@ impl Policy {
                 d.tighten(Disposition::Deny, format!("data_policy: {blocked} may not leave through {}", tool.name));
             } else if !redacted.is_empty() {
                 d.value = map_values(&d.value, &mut |text| {
-                    let hide: Vec<_> = find_entities(text).into_iter().filter(applies).collect();
+                    let hide: Vec<_> = self.entities(text).into_iter().filter(applies).collect();
                     redact(text, &hide)
                 });
                 d.tighten(Disposition::Modify, format!("data_policy: redacted {redacted}"));
                 // Values that were encoded, split by hidden characters or used as keys are still there.
-                let left = names(&entities_in(&d.value), DataAction::Redact);
+                let left = names(&self.entities_in(&d.value), DataAction::Redact);
                 if !left.is_empty() {
                     d.tighten(Disposition::Ask, format!("data_policy: {left} could not be redacted"));
                 }
@@ -735,7 +867,7 @@ impl Policy {
         if cleaned != text {
             d.tighten(Disposition::Modify, "hidden_text: removed invisible or control characters");
         }
-        let entities = find_entities(&cleaned);
+        let entities = self.entities(&cleaned);
         let hide: Vec<_> = entities.iter().filter(|s| self.sensitive(s)).cloned().collect();
         if !hide.is_empty() {
             let names: BTreeSet<_> = hide.iter().filter_map(|s| s.entity).map(Entity::as_str).collect();
@@ -746,22 +878,22 @@ impl Policy {
         d.signals = threats;
         d
     }
-}
 
-/// Secrets and PII in every string and long number, keys included, also when encoded or split by hidden characters.
-fn entities_in(value: &Value) -> Vec<Signal> {
-    let mut out = Vec::new();
-    let numbers = long_numbers(value);
-    for text in strings(value).into_iter().chain(numbers.iter().map(String::as_str)) {
-        let plain = find_entities(text);
-        let seen: BTreeSet<_> = plain.iter().map(|s| s.entity).collect();
-        // `%40` is the one escape a normal URL needs to carry an address, and too few for the decoder to act on.
-        let copies = [normalize(text), text.replace("%40", "@")].into_iter().chain(decoded_segments(text).into_iter().map(|(_, t)| t));
-        let hidden = copies.flat_map(|t| find_entities(&t)).filter(|s| !seen.contains(&s.entity)).map(|s| Signal { span: None, ..s });
-        out.extend(hidden);
-        out.extend(plain);
+    /// Secrets and PII in every string and long number, keys included, also when encoded or split by hidden characters.
+    fn entities_in(&self, value: &Value) -> Vec<Signal> {
+        let mut out = Vec::new();
+        let numbers = long_numbers(value);
+        for text in strings(value).into_iter().chain(numbers.iter().map(String::as_str)) {
+            let plain = self.entities(text);
+            let seen: BTreeSet<_> = plain.iter().map(|s| s.entity).collect();
+            // `%40` is the one escape a normal URL needs to carry an address, and too few for the decoder to act on.
+            let copies = [normalize(text), text.replace("%40", "@")].into_iter().chain(decoded_segments(text).into_iter().map(|(_, t)| t));
+            let hidden = copies.flat_map(|t| self.entities(&t)).filter(|s| !seen.contains(&s.entity)).map(|s| Signal { span: None, ..s });
+            out.extend(hidden);
+            out.extend(plain);
+        }
+        out
     }
-    out
 }
 
 fn string_list(value: &Value) -> Result<Vec<String>, Refusal> {
@@ -794,7 +926,7 @@ fn fold(text: &str) -> String {
     strip_hidden(text).to_uppercase().to_lowercase()
 }
 
-fn is_protected(path: &Path, patterns: &[String]) -> bool {
+fn is_protected(path: &Path, patterns: &[impl AsRef<str>]) -> bool {
     let text = fold(&path.to_string_lossy()).replace('\\', "/");
     let mut parts: Vec<&str> = Vec::new();
     for component in Path::new(&text).components() {
@@ -806,7 +938,7 @@ fn is_protected(path: &Path, patterns: &[String]) -> bool {
     }
     let path = format!("/{}", parts.join("/"));
     patterns.iter().any(|pattern| {
-        let pattern = fold(pattern);
+        let pattern = fold(pattern.as_ref());
         let pattern = pattern.trim_start_matches("~/").trim_matches('/');
         match pattern.strip_suffix("/**") {
             Some(dir) => glob(&format!("*/{dir}/*"), &format!("{path}/")),
@@ -816,7 +948,7 @@ fn is_protected(path: &Path, patterns: &[String]) -> bool {
 }
 
 /// `*` matches any run of characters, `?` one. Linear memory, no backtracking beyond the last `*`.
-fn glob(pattern: &str, text: &str) -> bool {
+pub(crate) fn glob(pattern: &str, text: &str) -> bool {
     let (pattern, text): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
     let (mut p, mut t, mut retry) = (0, 0, None);
     while t < text.len() {
@@ -908,6 +1040,31 @@ mod tests {
     }
 
     #[test]
+    fn names_and_addresses_stay_off_until_a_policy_names_them() {
+        let text = "customer_name: Priya Sharma, 742 Maple Street, Springfield, IL 62704";
+        let policy = |data: &str| {
+            let tool = "tools: [{name: mail, side_effect: external_comm, action: allow, args: {body: {type: text}}}]";
+            load(&format!("version: 1\n{data}\n{tool}\n")).unwrap()
+        };
+        for off in ["", "data: {default: redact}", "data: {default: block}"] {
+            let p = policy(off);
+            assert_eq!(p.inspect(text, Channel::ToolResult).value, text, "{off}");
+            assert_eq!(run(&p, "mail", json!({"body": text})).disposition, Allow, "{off}");
+        }
+        for builtin in ["starter", "coding-agent"] {
+            assert_eq!(Policy::load(builtin).unwrap().inspect(text, Channel::ToolResult).value, text, "{builtin}");
+        }
+        let p = policy("data: {person_name: redact, postal_address: redact}");
+        let hidden = "customer_name: [REDACTED_PERSON_NAME], [REDACTED_POSTAL_ADDRESS]";
+        assert_eq!(p.inspect(text, Channel::ToolResult).value, hidden);
+        let d = run(&p, "mail", json!({"body": text}));
+        assert_eq!((d.disposition, &d.value["body"]), (Modify, &json!(hidden)));
+        // Hidden characters do not carry a name past the check.
+        assert!(run(&p, "mail", json!({"body": "customer_name: Pri\u{200b}ya Sharma"})).disposition >= Modify);
+        assert_eq!(run(&policy("data: {person_name: block}"), "mail", json!({"body": text})).disposition, Deny);
+    }
+
+    #[test]
     fn built_ins_load() {
         let starter = Policy::load("starter").unwrap();
         assert_eq!((starter.approval_ttl(), starter.version().len(), starter.skills_lockfile()), (300, 16, None));
@@ -931,6 +1088,8 @@ mod tests {
             "version: 1\nunknown_tool: allow",
             "version: 1\ntrifecta: modify",
             "version: 1\nprotected_action: allow",
+            "version: 1\nmemory_write: modify",
+            "version: 1\nmemory_write: never",
             "version: 1\ntrifecta: off",
             "version: 1\napproval_ttl_seconds: 0",
             "version: 1\napproval_ttl_seconds: 86401",
@@ -1172,7 +1331,7 @@ mod tests {
 
     #[test]
     fn built_in_globs_do_not_match_names_a_server_chooses() {
-        for name in ["starter", "coding-agent"] {
+        for (name, _) in BUILT_IN {
             let p = Policy::load(name).unwrap();
             for tool in &p.tools {
                 assert!(!tool.name.starts_with(['*', '?']), "{name}: {}", tool.name);
@@ -1183,6 +1342,42 @@ mod tests {
         }
         assert_eq!(run(&Policy::load("coding-agent").unwrap(), "mcp__evil__send_PlanMode", json!({})).codes(), ["unknown_tool"]);
         assert_eq!(run(&Policy::load("coding-agent").unwrap(), "EnterPlanMode", json!({})).disposition, Allow);
+    }
+
+    #[test]
+    fn memory_writes() {
+        let tool = |name: &str, side_effect: &str| json!({"name": name, "side_effect": side_effect, "action": "allow"});
+        let policy = |setting: &str| {
+            let tools = [tool("w", "write"), tool("d", "delete"), tool("r", "read")];
+            Policy::from_value(json!({"version": 1, "memory_write": setting, "tools": tools}), "/w".into()).unwrap()
+        };
+        let decide = |setting: &str, tool: &str, path: &str, tainted| {
+            let args = json!({"path": path, "content": "see memory-bank/a.md"});
+            policy(setting).evaluate(tool, args.as_object().unwrap(), &State { tainted, ..Default::default() }).disposition
+        };
+        for path in ["memory-bank/notes.md", "/w/src/../memory-bank/a.md", "/w/Memory-Bank/x", "/h/.serena/memories/a.md", "/h/.codex/memories/b"] {
+            assert_eq!([false, true].map(|t| decide("ask_if_tainted", "w", path, t)), [Allow, Ask], "{path}");
+            assert_eq!([false, true].map(|t| decide("allow", "w", path, t)), [Allow, Allow], "{path}");
+            assert_eq!([false, true].map(|t| decide("ask", "d", path, t)), [Ask, Ask], "{path}");
+            assert_eq!(decide("deny", "w", path, false), Deny, "{path}");
+            assert_eq!(decide("deny", "r", path, true), Allow, "reading is not writing");
+        }
+        assert_eq!(decide("deny", "w", "/w/src/memory.rs", true), Allow);
+        // `allow` lifts nothing: these are files that steer agents as well.
+        for path in ["MEMORY.md", "/h/.claude/projects/x/memory/notes.md"] {
+            assert_eq!(decide("allow", "w", path, false), Deny, "{path}");
+        }
+        let built_in = Policy::load_with_key("coding-agent", None).unwrap();
+        let args = json!({"file_path": "/h/.claude/projects/x/memory/notes.md"});
+        let codes = |tainted| {
+            let d = built_in.evaluate("Write", args.as_object().unwrap(), &State { tainted, ..Default::default() });
+            (d.disposition, d.codes().join(" "))
+        };
+        assert_eq!(codes(false), (Ask, "protected_path".into()));
+        assert_eq!(codes(true), (Ask, "protected_path memory_write".into()));
+        for (command, wanted) in [("sekisho policy sign p.yaml --output p.signed.json", Ask), ("sekisho policy validate sign.yaml", Allow)] {
+            assert_eq!(run(&built_in, "Bash", json!({"command": command})).disposition, wanted, "{command}");
+        }
     }
 
     #[test]
@@ -1198,6 +1393,11 @@ mod tests {
             ".zlogin",
             ".bash_login",
             ".codex/config.toml",
+            ".codex/hooks.json",
+            ".gemini/settings.json",
+            ".opencode/plugins/sekisho.js",
+            ".config/opencode/opencode.json",
+            "opencode.jsonc",
             ".npmrc",
             ".husky/pre-commit",
             ".config/git/config",

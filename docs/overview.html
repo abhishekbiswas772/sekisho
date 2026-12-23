@@ -7,7 +7,7 @@
 <!-- Generated from README.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
 <header class="hero short"><h1>Overview</h1>
 <p>What Sekisho does, how well it works and how to add it to your project.</p></header>
-<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html" aria-current="page">Overview</a><a href="policy.html">Policy reference</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html" aria-current="page">Overview</a><a href="policy.html">Policy reference</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
 <main class="doc">
 <figure class="shot"><img src="assets/scan.svg" width="760" alt="Terminal: sekisho scan all finds a malicious skill, a command injection and an unpinned MCP server"></figure>
 <section>
@@ -45,7 +45,7 @@ sekisho scan all</code></pre>
 <rect class="box" x="858" y="374" width="144" height="48" rx="6"/><text class="lbl" x="930" y="403" text-anchor="middle">Stopped</text>
 </svg>
 </figure>
-<div class="table-wrap"><table><thead><tr><th></th><th></th></tr></thead><tbody><tr><td><strong>Skill scanner</strong></td><td>Hidden instructions, credential theft, bundled loaders. A lockfile refuses a skill that changed after review.</td></tr><tr><td><strong>Code scanner</strong></td><td>Follows model output through Python into shells, SQL, files, URLs, HTML and <code>eval</code>, and shows the path.</td></tr><tr><td><strong>MCP checks</strong></td><td>Unpinned packages and insecure servers. The proxy refuses a tool whose definition changed.</td></tr><tr><td><strong>Runtime guard</strong></td><td>A YAML policy decides each call: allow, modify, ask or deny. Works with Claude Code, MCP, Python and OWASP ACS.</td></tr><tr><td><strong>Data protection</strong></td><td>Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more. Not names or postal addresses.</td></tr><tr><td><strong>Audit log</strong></td><td>Hash-chained, holds no content.</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th></th><th></th></tr></thead><tbody><tr><td><strong>Skill scanner</strong></td><td>Hidden instructions, credential theft, bundled loaders. A lockfile refuses a skill that changed after review.</td></tr><tr><td><strong>Code scanner</strong></td><td>Follows model output through Python, TypeScript and JavaScript into shells, SQL, files, URLs, HTML and <code>eval</code>, and shows the path.</td></tr><tr><td><strong>MCP checks</strong></td><td>Unpinned packages and insecure servers. The proxy refuses a tool whose definition changed.</td></tr><tr><td><strong>Runtime guard</strong></td><td>A YAML policy decides each call: allow, modify, ask or deny. Works with <a href="agents.html">Claude Code, Codex, Cursor, Gemini CLI and OpenCode</a>, MCP, Python and OWASP ACS.</td></tr><tr><td><strong>Limits and stop switch</strong></td><td><a href="limits.html">Limits</a> on steps, rate, loops and spending, canary tokens, and <code>sekisho pause</code>.</td></tr><tr><td><strong>Data protection</strong></td><td>Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more. <a href="names.html">Names and addresses</a> if a policy turns them on.</td></tr><tr><td><strong>Audit log</strong></td><td>Hash-chained, holds no content. <a href="evidence.html">Signed export</a> for an auditor, and an inventory of skills, MCP servers and SDKs.</td></tr></tbody></table></div>
 </section>
 <section>
 <h2 id="add-it-to-your-project">Add it to your project</h2>
@@ -58,12 +58,13 @@ sekisho scan all</code></pre>
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: abhishekbiswas772/sekisho@v0.2.1</code></pre>
+      - uses: abhishekbiswas772/sekisho@v0.3.0</code></pre>
 <p>If the project has agent skills, commit a <code>sekisho.lock.json</code> (<code>sekisho scan skills . --lock sekisho.lock.json</code>); the check fails without it. Require code owner review for <code>.github/</code> and <code>sekisho.lock.json</code>, or a pull request can change the check it has to pass.</p>
 <p><strong>Before each push.</strong> If you already have a <code>pre-push</code> hook, call this script from it instead:</p>
-<pre><code class="language-sh">curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.2.1/examples/pre-push
+<pre><code class="language-sh">curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.3.0/examples/pre-push
 chmod +x .git/hooks/pre-push</code></pre>
-<p><strong>Claude Code.</strong> Merge the output into <code>.claude/settings.json</code>:</p>
+<p><strong>Set up a project.</strong> <code>sekisho init</code> adds a policy, the workflow above and the pre-push hook, and never replaces a file. For a project that already has findings, start from a <a href="agents.html#baselines">baseline</a>.</p>
+<p><strong>Claude Code.</strong> Merge the output into <code>.claude/settings.json</code>. For other agents, add <code>--agent codex</code>, <code>cursor</code>, <code>gemini</code> or <code>opencode</code>:</p>
 <pre><code class="language-sh">sekisho hook --print-settings</code></pre>
 <p>If an agent misbehaves, <code>sekisho pause</code> denies every tool call at once. <code>sekisho resume</code> ends the pause.</p>
 <p><strong>Python agents.</strong> Install the wheel from <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a>:</p>

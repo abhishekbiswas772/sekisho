@@ -99,6 +99,26 @@ fn p2x_reports_and_exit_codes() {
 }
 
 #[test]
+fn js_reports_and_exit_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "import OpenAI from 'openai';\nimport { exec } from 'child_process';\nconst client = new OpenAI();\nexport async function f(q) {\n  const r = await client.responses.create({ model: 'm', input: q });\n  exec(r.output_text);\n}\n";
+    std::fs::write(dir.path().join("app.ts"), source).unwrap();
+    let out = sekisho(dir.path(), &["scan", "js", "app.ts", "--format", "sarif"], "");
+    assert_eq!(out.status.code(), Some(1));
+    let sarif: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(sarif["runs"][0]["results"][0]["ruleId"], "SEK-P2X-CMD-101");
+    assert_eq!(sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"], 6);
+    let all = sekisho(dir.path(), &["scan", "all", "--no-report"], "");
+    assert_eq!(all.status.code(), Some(1));
+    assert!(text(&all).contains("SEK-P2X-CMD-101"));
+
+    std::fs::write(dir.path().join("app.ts"), source.replace("exec(r.output_text)", "exec('ls')")).unwrap();
+    assert_eq!(sekisho(dir.path(), &["scan", "js", "app.ts"], "").status.code(), Some(0));
+    std::fs::write(dir.path().join("app.ts"), format!("{source}const = ;")).unwrap();
+    assert_ne!(sekisho(dir.path(), &["scan", "js", "app.ts"], "").status.code(), Some(0));
+}
+
+#[test]
 fn mcp_config_scan() {
     let dir = tempfile::tempdir().unwrap();
     let config = json!({"mcpServers": {

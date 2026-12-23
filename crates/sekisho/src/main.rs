@@ -1,8 +1,14 @@
 //! Command line. Exit codes: 0 clean or review, 1 blocked, 2 usage or config error, 3 incomplete.
 
 mod acs;
+mod agents;
+mod baseline;
 mod evals;
+mod evidence;
 mod hook;
+mod init;
+mod inventory;
+mod limit;
 mod mcp;
 mod triage;
 mod update;
@@ -60,19 +66,29 @@ enum Command {
         #[arg(long, default_value_t = 8787)]
         port: u16,
     },
-    /// Claude Code hook; reads one event on stdin
+    /// Hook for a coding agent; reads one event on stdin
     Hook {
-        /// Policy file, or a built-in name: starter, coding-agent
+        #[arg(long, value_enum, default_value = "claude")]
+        agent: agents::Agent,
+        /// Policy file, or a built-in name: starter, coding-agent, support-agent, data-analyst, mcp-client
         #[arg(long, default_value = "coding-agent")]
         policy: String,
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
-        /// Print the settings block to add to Claude Code
+        /// Print the settings block to add to the agent; for OpenCode, the plugin file
         #[arg(long)]
         print_settings: bool,
         /// The event this hook is registered for
         #[arg(long)]
         event: Option<String>,
+    },
+    /// Set up Sekisho in the current project. Writes only files that do not exist yet, and never the agent's settings
+    Init {
+        #[arg(long, value_enum, default_value = "claude")]
+        agent: agents::Agent,
+        /// Only show what would be written
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Run an MCP stdio server behind the guard
     Proxy {
@@ -95,16 +111,25 @@ enum Command {
         #[arg(last = true, required = true)]
         server: Vec<String>,
     },
-    /// Stop every tool call that uses this state directory, at once, until `sekisho resume`
+    /// Stop every tool call that uses this state directory, at once, until `sekisho resume`. Pauses add up
     Pause {
+        /// Stop only tools with this name; `*` matches any characters
+        #[arg(long, value_name = "GLOB")]
+        tool: Option<String>,
+        /// End by itself after this time, such as 10m or 2h
+        #[arg(long = "for", value_name = "TIME", value_parser = limit::duration)]
+        seconds: Option<u64>,
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
     },
-    /// End a pause. Needs an interactive terminal
+    /// End all pauses. Needs an interactive terminal
     Resume {
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
     },
+    /// Markers to plant in private data; a call that carries one is denied
+    #[command(subcommand)]
+    Canary(CanaryCommand),
     /// List waiting approvals, or resolve one
     Approvals {
         #[command(subcommand)]
@@ -114,6 +139,14 @@ enum Command {
     Audit {
         #[command(subcommand)]
         command: AuditCommand,
+    },
+    /// List agent skills, MCP servers and LLM SDKs as a CycloneDX 1.6 file. Nothing is started or fetched. Exits 3 if a part could not be read
+    Inventory {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Write the list to a file
+        #[arg(long)]
+        output: Option<PathBuf>,
     },
     /// Replace this binary with the latest release from GitHub. Policies, approvals and the audit log stay as they are
     Update {
@@ -148,6 +181,8 @@ enum Scan {
         #[arg(long)]
         no_report: bool,
         #[command(flatten)]
+        baseline: baseline::Options,
+        #[command(flatten)]
         report: Report,
     },
     /// Agent skill packages
@@ -176,6 +211,16 @@ enum Scan {
         #[command(flatten)]
         report: Report,
     },
+    /// JavaScript and TypeScript code that uses model output
+    Js {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Also read node_modules, build output and minified files
+        #[arg(long)]
+        no_skip: bool,
+        #[command(flatten)]
+        report: Report,
+    },
     /// MCP client config files
     Mcp {
         #[arg(required = true)]
@@ -194,10 +239,28 @@ enum PolicyCommand {
     Explain {
         policy: String,
     },
+    /// Sign a policy file with the key in the state directory. To load it, set SEKISHO_POLICY_KEY to the fingerprint that is printed
+    Sign {
+        policy: PathBuf,
+        /// Must end in .signed.json
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
     /// Run scripted scenarios against a policy. Exits 1 if a step gets another decision than expected
     Test {
         policy: String,
         cases: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum CanaryCommand {
+    /// Print a new marker
+    New {
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
     },
 }
 
@@ -228,11 +291,28 @@ enum AuditCommand {
         #[arg(long)]
         session: Option<String>,
     },
+    /// Write a signed copy of the audit log that `sekisho audit check` can verify on another machine
+    Export {
+        #[command(flatten)]
+        runtime: Runtime,
+        /// Only this session
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Verify an exported file. Exits 1 if it is not valid, and 3 if it is but --key is missing, so the signer is unknown
+    Check {
+        file: PathBuf,
+        /// Fingerprint of the key you expect. Get it from the exporter, not from the file
+        #[arg(long, value_name = "FINGERPRINT")]
+        key: Option<String>,
+    },
 }
 
 #[derive(Args)]
 struct Runtime {
-    /// Policy file, or a built-in name: starter, coding-agent
+    /// Policy file, or a built-in name: starter, coding-agent, support-agent, data-analyst, mcp-client
     #[arg(long, default_value = "starter")]
     policy: String,
     /// Directory for keys, approvals and the audit log
@@ -387,15 +467,27 @@ fn parse_event(input: &[u8]) -> Result<Value> {
 /// File names that MCP clients read from a project.
 const MCP_CONFIGS: &[&str] = &[".mcp.json", "mcp.json", "claude_desktop_config.json"];
 
+fn mcp_configs(root: &Path) -> Vec<walkdir::DirEntry> {
+    let is_config = |e: &walkdir::DirEntry| !e.file_type().is_dir() && e.file_name().to_str().is_some_and(|n| MCP_CONFIGS.contains(&&*n.to_lowercase()));
+    let walk = walkdir::WalkDir::new(root).sort_by_file_name().into_iter();
+    walk.filter_entry(|e| e.file_name() != "node_modules" && e.file_name() != ".git").flatten().filter(is_config).collect()
+}
+
 fn skips(no_skip: bool) -> Skips {
     if no_skip { Skips::None } else { Skips::Default }
 }
 
-fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, report: &Report) -> Result<i32> {
+fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, baseline: &baseline::Options, report: &Report) -> Result<i32> {
     ensure!(root.is_dir(), "{} is not a directory", root.display());
     let mut findings = sekisho_p2x::scan_path_with(root, skips);
     let python = !findings.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON);
     findings.retain(|f| f.message != sekisho_p2x::NO_PYTHON);
+    let scripts = sekisho_p2x_js::scan_path_with(root, skips);
+    let js = !scripts.iter().any(|f| f.message == sekisho_p2x_js::NO_JS);
+    // Both scans walk the tree, so both name a folder that was left out.
+    let new: Vec<_> =
+        scripts.into_iter().filter(|s| s.message != sekisho_p2x_js::NO_JS && !findings.iter().any(|f| f.path == s.path && f.message == s.message)).collect();
+    findings.extend(new);
 
     let skills = sekisho_skills::discover_except(root, |dir| sekisho_p2x::left_out(dir, skips));
     findings.extend(skills.iter().flat_map(|s| sekisho_skills::scan_skill(s).findings));
@@ -420,12 +512,17 @@ fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, rep
         findings.push(finding.fix("Review the skills, then run `sekisho scan skills . --lock sekisho.lock.json` and commit the file."));
     }
 
-    let is_config = |e: &walkdir::DirEntry| !e.file_type().is_dir() && e.file_name().to_str().is_some_and(|n| MCP_CONFIGS.contains(&&*n.to_lowercase()));
-    let walk = walkdir::WalkDir::new(root).sort_by_file_name().into_iter();
-    let configs: Vec<_> = walk.filter_entry(|e| e.file_name() != "node_modules" && e.file_name() != ".git").flatten().filter(is_config).collect();
+    let configs = mcp_configs(root);
     findings.extend(configs.iter().flat_map(|c| mcp::scan_config(c.path())));
 
-    eprintln!("scanned: Python {}, {} skills, {} MCP configs", if python { "yes" } else { "none found" }, skills.len(), configs.len());
+    eprintln!(
+        "scanned: Python {}, JavaScript {}, {} skills, {} MCP configs",
+        if python { "yes" } else { "none found" },
+        if js { "yes" } else { "none found" },
+        skills.len(),
+        configs.len()
+    );
+    let gone = baseline.apply(root, &mut findings)?;
     if write_plan {
         let path = Path::new("sekisho-report.md");
         // The plan is a convenience, so a read-only folder does not fail the scan.
@@ -434,7 +531,8 @@ fn scan_all(root: &Path, require_lock: bool, skips: Skips, write_plan: bool, rep
             Err(e) => eprintln!("no fix plan: {}", safe(&format!("{e:#}"), 300)),
         }
     }
-    report.emit(&findings, json!({"scanned": {"python": python, "skills": skills.len(), "mcp_configs": configs.len()}}))
+    report
+        .emit(&findings, json!({"scanned": {"python": python, "javascript": js, "skills": skills.len(), "mcp_configs": configs.len()}, "baseline_gone": gone}))
 }
 
 fn explain(policy: &str) -> Result<i32> {
@@ -487,12 +585,18 @@ fn display(action: &Value) -> Result<String> {
 
 fn run(command: Command) -> Result<i32> {
     match command {
-        Command::Scan(Scan::All { path, require_lock, no_skip, no_report, report }) => scan_all(&path, require_lock, skips(no_skip), !no_report, &report),
+        Command::Scan(Scan::All { path, require_lock, no_skip, no_report, baseline, report }) => {
+            scan_all(&path, require_lock, skips(no_skip), !no_report, &baseline, &report)
+        }
         Command::Scan(Scan::Skills { paths, report, lock, accept, accept_until }) => {
             scan_skills(&paths, &report, lock.as_deref(), accept.as_deref(), accept_until)
         }
         Command::Scan(Scan::P2x { paths, no_skip, report }) => {
             let findings: Vec<_> = paths.iter().flat_map(|p| sekisho_p2x::scan_path_with(p, skips(no_skip))).collect();
+            report.emit(&findings, json!({}))
+        }
+        Command::Scan(Scan::Js { paths, no_skip, report }) => {
+            let findings: Vec<_> = paths.iter().flat_map(|p| sekisho_p2x_js::scan_path_with(p, skips(no_skip))).collect();
             report.emit(&findings, json!({}))
         }
         Command::Scan(Scan::Mcp { paths, report }) => {
@@ -535,6 +639,7 @@ fn run(command: Command) -> Result<i32> {
             Ok(0)
         }
         Command::Policy(PolicyCommand::Explain { policy }) => explain(&policy),
+        Command::Policy(PolicyCommand::Sign { policy, output, state }) => evidence::sign_policy(&open("starter", &state)?, &policy, &output),
         Command::Policy(PolicyCommand::Test { policy, cases }) => {
             let result = evals::scenarios(&cases, Some(&policy))?;
             let wrong = result["wrong"].as_array().context("no result")?;
@@ -553,23 +658,24 @@ fn run(command: Command) -> Result<i32> {
             acs::serve(server, guardian);
             bail!("the server stopped")
         }
-        Command::Hook { policy, state, print_settings, event } => {
+        Command::Init { agent, dry_run } => init::run(agent, dry_run),
+        Command::Hook { agent, policy, state, print_settings, event } => {
             if print_settings {
                 let exe = std::env::current_exe()?.display().to_string();
-                println!("{}", serde_json::to_string_pretty(&hook::settings(&exe, &policy))?);
+                println!("{}", agents::settings(agent, &exe, &policy, &state)?.trim_end());
                 return Ok(0);
             }
             let mut input = Vec::new();
             std::io::stdin().take(MAX_EVENT + 1).read_to_end(&mut input)?;
             let guard = open(&policy, &state);
-            let answer = guard.as_ref().map_err(|e| anyhow!("{e:#}")).and_then(|g| hook::decide(g, &parse_event(&input)?));
+            let answer = guard.as_ref().map_err(|e| anyhow!("{e:#}")).and_then(|g| agents::decide(agent, g, &parse_event(&input)?));
             match answer {
                 Ok(Some(out)) => println!("{out}"),
                 Ok(None) => {}
-                Err(e) if event.as_deref() == Some("PostToolUse") => {
+                Err(e) if event.as_deref().is_some_and(|name| agent.is_output(name)) => {
                     let problem = safe(&format!("{e:#}"), 200);
                     eprintln!("sekisho: {problem}");
-                    println!("{}", hook::withhold(guard.as_ref().ok(), &input, &problem));
+                    println!("{}", agents::withhold(agent, guard.as_ref().ok(), &input, event.as_deref().unwrap_or_default(), &problem));
                 }
                 Err(e) => return Err(e),
             }
@@ -578,12 +684,8 @@ fn run(command: Command) -> Result<i32> {
         Command::Proxy { runtime, name, pins, session, pin, env, server } => {
             mcp::run_proxy(mcp::Proxy::new(runtime.open()?, &name, &pins, pin, session.as_deref())?, &server, &env)
         }
-        Command::Pause { state } => {
-            let file = open("starter", &state)?.pause_file();
-            write_plain(&file, "")?;
-            println!("paused: every tool call that uses {} is denied until `sekisho resume`", file.parent().unwrap_or(&file).display());
-            Ok(0)
-        }
+        Command::Pause { tool, seconds, state } => limit::pause(&open("starter", &state)?, tool.as_deref(), seconds),
+        Command::Canary(CanaryCommand::New { state }) => limit::canary(&open("starter", &state)?),
         Command::Resume { state } => {
             // An agent must not be able to lift the pause by running this itself.
             ensure!(std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), "resume needs an interactive terminal");
@@ -620,6 +722,9 @@ fn run(command: Command) -> Result<i32> {
             }
             Ok(0)
         }
+        Command::Audit { command: AuditCommand::Export { runtime, session, output } } => evidence::export(&runtime.open()?, session.as_deref(), &output),
+        Command::Audit { command: AuditCommand::Check { file, key } } => evidence::check(&file, key.as_deref()),
+        Command::Inventory { path, output } => inventory::run(&path, output.as_deref()),
         Command::Update { check } => {
             println!("{}", update::run(update::RELEASES, &std::env::current_exe()?, check)?);
             Ok(0)

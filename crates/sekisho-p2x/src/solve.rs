@@ -1,7 +1,8 @@
 //! Worklist over functions and module bodies. A unit is walked again when a summary or shared value it read has changed.
 
-use crate::flow::{Env, Family, Kind, Origin, Taint, Value, take_overflow};
+use crate::flow::{Env, Kind, Origin, Taint, Value, take_overflow};
 use crate::project::Project;
+pub use crate::report::{Hit, Source};
 use crate::walk::Walker;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
@@ -10,16 +11,6 @@ use std::time::{Duration, Instant};
 const MAX_VISITS: u32 = 24;
 const MAX_EFFECTS: usize = 256;
 const MAX_TIME: Duration = Duration::from_secs(30);
-
-/// A place in the scanned code where a value is used dangerously. `weak`: 0 plain, 1 depends on context, 2 mostly harmless.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Hit {
-    pub family: Family,
-    pub module: u32,
-    pub line: u32,
-    pub name: Rc<str>,
-    pub weak: u8,
-}
 
 /// Variables that outlive one function.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -60,16 +51,6 @@ enum Dep {
 struct Store<'a> {
     parts: BTreeMap<u32, Value<'a>>,
     merged: Value<'a>,
-}
-
-pub struct Source {
-    pub module: u32,
-    pub line: u32,
-    pub name: String,
-    /// The prompt contains something that is not a constant.
-    pub controllable: bool,
-    /// Taken for model output by naming convention only.
-    pub guess: bool,
 }
 
 pub struct State<'a> {
