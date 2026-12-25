@@ -51,6 +51,21 @@ sekisho mcp wrap .mcp.json --write    # changes it, and keeps the old one as .mc
 Each local server then starts through `sekisho proxy`, with the names of the variables it already had. A remote server is left as it is.
 Until you pin the tools of a server they are refused; look at what it lists, then start it once with `--pin`.
 
+### Remote servers and A2A agents
+
+```sh
+sekisho mcp login https://mcp.example.com/mcp                 # once, in your terminal and browser
+sekisho proxy --name example --url https://mcp.example.com/mcp
+sekisho a2a --name partner https://agent.example.com/a2a      # then give your agent http://127.0.0.1:8789
+```
+
+- **Remote MCP** uses Streamable HTTP. Pins, policy and screening are the same as for a local server. Messages that a server sends outside the
+  answer to a request are not fetched, and the older HTTP+SSE transport is not supported.
+- **Sign-in** is OAuth with PKCE. The token is saved in `~/.sekisho/mcp-login`, readable only by you, and sent only to that server. The agent does
+  not get it, but a program that runs as your user could read the file. `--bearer-env NAME` takes a token from a variable instead.
+- **A2A** covers JSON-RPC requests for messages and tasks. The policy sees them as `a2a.partner.message/send` and so on, and the answers count as
+  untrusted. Streaming, push notifications, gRPC and REST are refused. Any program on your machine can use the local address while it runs.
+
 A saved answer to `tools/list` can be checked before you use a server: `sekisho scan mcp tools.json`. It finds definitions that address the
 model and two tools with one name.
 
@@ -91,6 +106,9 @@ sekisho watch           # scans a project again after each change
 
 `packaging/sekisho-guard.service` is a systemd unit and `packaging/dev.sekisho.guard.plist` a launchd agent, both for one user.
 Set your policy in the file first. The state directory must stay writable for the service only.
+
+`--client NAME` adds a client with a key of its own, in `~/.sekisho/clients/NAME`. It signs with that name as `key_id` and cannot use the sessions of
+another client. `--listen` with another address than this machine needs `--tls-cert` and `--tls-key`. A request must arrive within 10 seconds.
 
 ## File formats
 
