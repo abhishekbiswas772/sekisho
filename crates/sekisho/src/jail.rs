@@ -279,13 +279,16 @@ fn bubblewrap(command: &[String], home: &Path, own: &Path, read: &[PathBuf], wri
             out.arg("--tmpfs").arg(hidden);
         }
     }
-    for path in read.iter().chain([&exe]) {
+    for path in read {
         out.arg("--ro-bind").arg(path).arg(path);
     }
     for path in write.iter().map(PathBuf::as_path).chain([own]) {
         out.arg("--bind").arg(path).arg(path);
     }
-    out.arg("--").arg(exe).arg("bridge").arg(&socket).arg(port.to_string()).arg("--").args(command);
+    // Not at its own path: that may be in the home folder, which would then show the folders that lead to it.
+    let inside = "/run/sekisho";
+    out.arg("--ro-bind").arg(exe).arg(inside);
+    out.arg("--").arg(inside).arg("bridge").arg(&socket).arg(port.to_string()).arg("--").args(command);
     Ok(out)
 }
 
