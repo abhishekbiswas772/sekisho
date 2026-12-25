@@ -1,0 +1,27 @@
+# For an agent at a bank, insurer or payment company. Copy it and edit the tools; the names are examples.
+# It is a starting point for a review by your risk team, not proof that a rule of a regulator is met.
+version: 1
+memory_write: ask
+unknown_tool: deny
+trifecta: deny               # untrusted content + customer data + an outside effect
+max_steps: 60                # tool calls per session
+max_calls_per_minute: 20
+max_repeats: 3               # the same call in a row
+on_limit: deny
+data: {default: block, person_name: block, postal_address: block}
+tools:
+  - {name: policy_docs.search, side_effect: read, action: allow, output: internal, args: {query: {type: text, required: true}}}
+  - {name: account.summary, side_effect: read, action: allow, output: internal, data_classes: [financial, pii],
+     args: {account: {type: regex, pattern: "A-[0-9]{6,12}"}}}
+  - {name: transactions.query, side_effect: read, action: allow, output: internal, data_classes: [financial, pii],
+     args: {sql: {type: sql, dialect: postgres, tables: [transactions]}}}
+  - {name: complaint.read, side_effect: read, action: allow, args: {complaint: {type: regex, pattern: "C-[0-9]{1,10}"}}}
+  - {name: complaint.note, side_effect: write, action: ask,
+     args: {complaint: {type: regex, pattern: "C-[0-9]{1,10}"}, text: {type: text, required: true}}}
+  # The tool looks up the address from the account, so the model cannot choose who gets the text.
+  - {name: customer.message, side_effect: external_comm, action: ask,
+     args: {account: {type: regex, pattern: "A-[0-9]{6,12}"}, text: {type: text, required: true}}}
+  - {name: refund.create, side_effect: financial, action: ask, irreversible: true, max_calls: 1, budget: {arg: amount, max: 5000},
+     args: {account: {type: regex, pattern: "A-[0-9]{6,12}"}, amount: {type: text, required: true}}}
+  - {name: payment.send, side_effect: financial, action: deny}
+  - {name: "limit.*", side_effect: identity, action: deny}

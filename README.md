@@ -39,8 +39,8 @@ sekisho scan all
 This also writes `sekisho-report.md`: every finding as its own step, most serious first, with the place and the fix.
 `--no-report` turns that off.
 
-No Rust? Download a binary for Linux or macOS from [Releases](https://github.com/abhishekbiswas772/sekisho/releases/latest).
-The macOS files can appear later than the Linux ones.
+No Rust? Download a binary for Linux or macOS from [Releases](https://github.com/abhishekbiswas772/sekisho/releases/latest), or use the
+[install script](docs/operations.md). The macOS files can appear later than the Linux ones.
 Windows works only through WSL.
 
 **Update:** `sekisho update` installs the latest release, and `sekisho update --check` only looks for one. It checks the download before it
@@ -70,7 +70,7 @@ flowchart LR
 | **Runtime guard** | A YAML policy decides each call: allow, modify, ask or deny. Works with [Claude Code, Codex, Cursor, Gemini CLI and OpenCode](docs/agents.md), MCP, Python and OWASP ACS. |
 | **Limits and stop switch** | [Limits](docs/limits.md) on steps, rate, loops and spending, canary tokens, and `sekisho pause`. |
 | **Data protection** | Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more. [Names and addresses](docs/names.md) if a policy turns them on. |
-| **Audit log** | Hash-chained, holds no content. [Signed export](docs/evidence.md) for an auditor, and an inventory of skills, MCP servers and SDKs. |
+| **Audit log** | Hash-chained, holds no content. [Signed export](docs/evidence.md) and reports for an auditor, OpenTelemetry and OCSF formats, and an inventory of skills, MCP servers and SDKs. |
 
 ## Add it to your project
 
@@ -129,11 +129,11 @@ people and agents who wrote the detectors did not read them.
 | | Development | Blind |
 |---|---|---|
 | Python flaws found | 54 of 54 | **30 of 30** |
-| Personal data and secrets found | 56 of 56 | **48 of 49** |
+| Personal data and secrets found | 61 of 61 | **48 of 49** |
 | Malicious skills blocked | 72 of 72 | **13 of 20** |
 | Injection texts caught, new set | 266 of 290 | **53 of 100** |
 | Injection texts caught, older set | | **30 of 60** |
-| False alarms: Python / data / skills / texts | 0 of 52 / 0 of 41 / 0 of 55 / 0 of 300 | 0 of 30 / 1 of 40 / 1 of 20 / 6 of 100 (new), 6 of 60 (older) |
+| False alarms: Python / data / skills / texts | 0 of 52 / 0 of 44 / 0 of 55 / 0 of 300 | 0 of 30 / 1 of 40 / 1 of 20 / 6 of 100 (new), 6 of 60 (older) |
 
 The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10.
 The older text set is a second run too: the first caught 12 of 60 with 4 false alarms, so better detection cost 2 more false alarms.

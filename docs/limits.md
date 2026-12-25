@@ -99,13 +99,17 @@ What it does not do:
 
 ## Policy packs
 
-Built-in policies to start from, next to `starter` and `coding-agent`. The tool names are examples: copy the file from
+Built-in policies to start from, next to `starter` and `coding-agent`. `bfsi-starter` and `healthcare` are starting points for a review, not proof that a rule is met.
+The tool names are examples: copy the file from
 `crates/sekisho-guard/policies/`, put in your own names, and use the copy.
 
 | Name | For | Shows |
 |---|---|---|
 | `support-agent` | Answering tickets | Ids by pattern, replies only by ticket number, a refund budget |
 | `data-analyst` | Queries and reports | Read-only SQL on listed tables, one folder to read and one to write |
+| `coding-agent-untrusted` | Coding in a repository you do not trust | `coding-agent`, but what `Bash`, `Read` and `Grep` return counts as untrusted, so expect more questions |
+| `bfsi-starter` | Banks, insurers, payments | Denies the trifecta, payments and limit changes; one refund with a ceiling |
+| `healthcare` | Patient records | Denies exports and prescriptions; a message goes only to the patient on file |
 | `mcp-client` | `sekisho proxy` | `mcp.<name>.resources/read` and `mcp.<name>.prompts/get` with checked arguments |
 
 ```sh

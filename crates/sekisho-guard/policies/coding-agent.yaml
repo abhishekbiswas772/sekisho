@@ -16,7 +16,7 @@ tools:
       command:
         type: text
         deny:
-          - '\bsekisho\s+(-\S+\s+(\S+\s+)?)*(approvals|guard|hook|resume)\b'
+          - '\bsekisho\s+(-\S+\s+(\S+\s+)?)*(approvals|inbox|guard|hook|resume)\b'
           - '\.sekisho\b'
         ask:
           # a download piped into an interpreter, or run by substitution
@@ -35,6 +35,7 @@ tools:
           # accepting skills or MCP tools is a person's decision
           - '\bsekisho\s[^;&|]*\s--(accept|pin)\b'
           - '\bsekisho\s[^;&|]*\bscan\s[^;&|]*\s--lock\b'
+          - '\bsekisho\s+(-\S+\s+(\S+\s+)?)*(skill\s+install|mcp\s+wrap)\b'
           # a person signs policies
           - '\bsekisho\s[^;&|]*\bpolicy\s+(-\S+\s+(\S+\s+)?)*sign\b'
           # raw sockets

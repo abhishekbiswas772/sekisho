@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abhishekbiswas772.github.io/sekisho/schemas/audit-export.schema.json",
+  "title": "Sekisho audit export",
+  "description": "Output of `sekisho audit export`. A file that fits this schema can still be forged: check it with `sekisho audit check --key`.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "sekisho-signed-1"
+    },
+    "kind": {
+      "const": "audit"
+    },
+    "content": {
+      "type": "object",
+      "properties": {
+        "created": {
+          "type": "string"
+        },
+        "sekisho_version": {
+          "type": "string"
+        },
+        "policy_version": {
+          "type": "string"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session": {
+                "type": "string"
+              },
+              "head": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry_hash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "entry_id": {
+                      "type": "string"
+                    },
+                    "previous_hash": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "step_id": {
+                      "type": "string"
+                    },
+                    "step_type": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string"
+                    },
+                    "x_session": {
+                      "type": "string"
+                    },
+                    "x_sekisho": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "entry_hash",
+                    "entry_id",
+                    "previous_hash",
+                    "step_id",
+                    "step_type",
+                    "timestamp",
+                    "x_session",
+                    "x_sekisho"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "session",
+              "head",
+              "count",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "created",
+        "sekisho_version",
+        "policy_version",
+        "sessions"
+      ],
+      "additionalProperties": false
+    },
+    "public_key": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "key_fingerprint": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    }
+  },
+  "required": [
+    "format",
+    "kind",
+    "content",
+    "public_key",
+    "key_fingerprint",
+    "signature"
+  ],
+  "additionalProperties": false
+}

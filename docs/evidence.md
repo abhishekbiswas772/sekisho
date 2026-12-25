@@ -34,6 +34,25 @@ What a check does not prove:
 - The time. It comes from the clock of the exporting machine.
 - That the log is true, if the exporting account was taken over. That account can read the key.
 
+## Reports for a review
+
+```sh
+sekisho audit report log.json --framework eu-ai-act --key FINGERPRINT --output report.md
+```
+
+`--framework` is `dpdp`, `rbi`, `eu-ai-act` or `owasp`. The report counts decisions, answers of people, reasons and tools, and puts them next to
+topics of that text, together with what the log does not show. It is a list of facts for someone who knows the text. It is not legal advice and
+never says that a rule is met.
+
+## Send the log to other systems
+
+```sh
+sekisho audit show --format otel > logs.json     # OTLP JSON, for an OpenTelemetry collector
+sekisho audit show --format ocsf > events.jsonl  # OCSF API Activity events, one per line
+```
+
+Sekisho sends nothing itself. These formats are not signed; use `audit export` as evidence.
+
 ## Signed policies
 
 ```sh
@@ -52,8 +71,22 @@ A relative `root` starts at the folder of the signed file. Keep it where the ori
   `coding-agent` asks before `sekisho policy sign`, but that is a pattern, not a boundary.
 - An agent that can change the environment of the guard can also change `SEKISHO_POLICY_KEY`. For the Claude Code hook, set it where the agent
   cannot write.
-- An older policy signed by the same key still loads. There is no expiry and no revocation; use a new key to rule out old files.
-- Nothing is downloaded. Bringing the file to a machine is up to you.
+- An older policy signed by the same key still loads if someone puts the file back by hand. Give each policy a last day to limit that.
+
+### Expiry, new keys, updates and going back
+
+```sh
+sekisho policy sign policy.yaml --output policy.signed.json --expires 2027-06-30
+sekisho policy pull https://example.com/policy.signed.json --output policy.signed.json
+sekisho policy rollback policy.signed.json
+```
+
+- **Expiry.** After its last day (UTC) a policy no longer loads, so everything that uses it is refused. Sign a new one in time.
+- **Replacing a key.** `SEKISHO_POLICY_KEY` takes several fingerprints with commas between them. Add the new key, sign again, then remove the old one.
+- **Revoking.** Remove the fingerprint. Every policy signed by that key stops loading. A single policy cannot be revoked before its last day.
+- **Pull** works only over `https`, needs `SEKISHO_POLICY_KEY`, and takes only a policy that was signed later than the one you have. Nothing pulls by
+  itself; use cron or your device management.
+- **Rollback** swaps the policy with the one before the last pull. Both must still be valid.
 
 ## Inventory
 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Runs the ACS Guardian for one user. Replace YOU and the policy, copy the file to ~/Library/LaunchAgents/, then:
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.sekisho.guard.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.sekisho.guard</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOU/.local/bin/sekisho</string>
+    <string>guard</string>
+    <string>--policy</string><string>starter</string>
+    <string>--port</string><string>8787</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardErrorPath</key><string>/Users/YOU/.sekisho/guard.log</string>
+</dict>
+</plist>

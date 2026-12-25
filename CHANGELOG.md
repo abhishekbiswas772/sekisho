@@ -3,6 +3,17 @@
 ## Unreleased
 
 - `sekisho inbox`: a terminal window that shows each approval request with a notification and takes your answer. For agents that cannot ask by themselves.
+- `sekisho scan installed` scans the skills, plugins and MCP servers in your home directory.
+- `sekisho skill install` fetches, scans, locks and installs one skill. `sekisho mcp wrap` puts the servers of a config behind the proxy.
+- `scan mcp` also reads a saved answer to `tools/list`.
+- Policy packs: `coding-agent-untrusted`, `bfsi-starter` and `healthcare`.
+- Personal data: US Social Security numbers, UK National Insurance numbers and health identifiers.
+- Signed policies can expire, `SEKISHO_POLICY_KEY` takes several keys, and `sekisho policy pull` and `rollback` replace a policy safely.
+  Version 0.3 cannot read a policy that this version signs.
+- `sekisho audit report` sorts the log by the topics of DPDP, RBI, the EU AI Act or OWASP. `audit show --format otel` and `ocsf`.
+- `sekisho status` and `sekisho watch`.
+- `sekisho update --version`, `--rollback` and `--changelog`.
+- JSON Schemas, an install script, a Dockerfile, a Homebrew formula, a GitLab job, a pre-commit hook, and service files for the Guardian.
 - Cursor: a refusal by Sekisho no longer comes back with a warning that it is an injection.
 
 ## 0.3.0
