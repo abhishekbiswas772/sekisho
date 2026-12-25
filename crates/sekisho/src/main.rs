@@ -12,6 +12,7 @@ mod inventory;
 mod limit;
 mod mcp;
 mod ops;
+mod report;
 mod triage;
 mod update;
 
@@ -151,6 +152,11 @@ enum Command {
         #[command(flatten)]
         runtime: Runtime,
     },
+    /// Scan a project again each time a file in it changes, until Ctrl-C
+    Watch {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
     /// Pauses, waiting approvals, the latest sessions and the state of the audit log
     Status {
         #[arg(long, default_value = "~/.sekisho")]
@@ -174,6 +180,15 @@ enum Command {
         /// Only say whether a newer release exists
         #[arg(long)]
         check: bool,
+        /// This release instead of the latest; it may be older
+        #[arg(long, value_name = "1.2.3")]
+        version: Option<String>,
+        /// Go back to the binary before the last update
+        #[arg(long, conflicts_with_all = ["check", "version", "changelog"])]
+        rollback: bool,
+        /// Show what is new since this version
+        #[arg(long, conflicts_with_all = ["check", "version"])]
+        changelog: bool,
     },
     /// Run the benchmark suites and check the release gates
     Eval {
@@ -390,6 +405,17 @@ enum AuditCommand {
         /// Fingerprint of the key you expect. Get it from the exporter, not from the file
         #[arg(long, value_name = "FINGERPRINT")]
         key: Option<String>,
+    },
+    /// Turn an exported file into a Markdown report for a review. Exits as `audit check` does
+    Report {
+        file: PathBuf,
+        #[arg(long, value_enum)]
+        framework: report::Framework,
+        /// Fingerprint of the key you expect
+        #[arg(long, value_name = "FINGERPRINT")]
+        key: Option<String>,
+        #[arg(long)]
+        output: Option<PathBuf>,
     },
 }
 
@@ -877,9 +903,17 @@ fn run(command: Command) -> Result<i32> {
         }
         Command::Audit { command: AuditCommand::Export { runtime, session, output } } => evidence::export(&runtime.open()?, session.as_deref(), &output),
         Command::Audit { command: AuditCommand::Check { file, key } } => evidence::check(&file, key.as_deref()),
+        Command::Audit { command: AuditCommand::Report { file, framework, key, output } } => report::run(&file, framework, key.as_deref(), output.as_deref()),
         Command::Inventory { path, output } => inventory::run(&path, output.as_deref()),
-        Command::Update { check } => {
-            println!("{}", update::run(update::RELEASES, &std::env::current_exe()?, check)?);
+        Command::Watch { path } => ops::watch(&path),
+        Command::Update { check, version, rollback, changelog } => {
+            let exe = std::env::current_exe()?;
+            let said = match (rollback, changelog) {
+                (true, _) => update::rollback(&exe),
+                (_, true) => update::changelog(),
+                _ => update::run(update::RELEASES, &exe, check, version.as_deref()),
+            };
+            println!("{}", said?);
             Ok(0)
         }
         Command::Eval { suite, json, output } => {
