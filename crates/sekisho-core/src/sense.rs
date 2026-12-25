@@ -47,6 +47,9 @@ pub enum Entity {
     Ifsc,
     VoterId,
     Passport,
+    UsSsn,
+    UkNino,
+    HealthId,
     Email,
     Upi,
     Phone,
@@ -55,7 +58,7 @@ pub enum Entity {
 }
 
 impl Entity {
-    pub const ALL: [Entity; 14] = [
+    pub const ALL: [Entity; 17] = [
         Self::Secret,
         Self::Gstin,
         Self::Iban,
@@ -65,6 +68,9 @@ impl Entity {
         Self::Ifsc,
         Self::VoterId,
         Self::Passport,
+        Self::UsSsn,
+        Self::UkNino,
+        Self::HealthId,
         Self::Email,
         Self::Upi,
         Self::Phone,
@@ -83,6 +89,9 @@ impl Entity {
             Self::Ifsc => "ifsc",
             Self::VoterId => "voter_id",
             Self::Passport => "passport",
+            Self::UsSsn => "us_ssn",
+            Self::UkNino => "uk_nino",
+            Self::HealthId => "health_id",
             Self::Email => "email",
             Self::Upi => "upi",
             Self::Phone => "phone",

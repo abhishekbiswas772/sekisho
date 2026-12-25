@@ -1,6 +1,7 @@
 //! Command line. Exit codes: 0 clean or review, 1 blocked, 2 usage or config error, 3 incomplete.
 
 mod acs;
+mod adopt;
 mod agents;
 mod baseline;
 mod evals;
@@ -10,6 +11,8 @@ mod init;
 mod inventory;
 mod limit;
 mod mcp;
+mod ops;
+mod report;
 mod triage;
 mod update;
 
@@ -59,6 +62,12 @@ enum Command {
         #[arg(long, default_value = "sekisho.lock.json")]
         lock: PathBuf,
     },
+    /// Install a skill after a scan
+    #[command(subcommand)]
+    Skill(SkillCommand),
+    /// Change an MCP config
+    #[command(subcommand)]
+    Mcp(McpCommand),
     /// Validate a policy, or explain one action
     #[command(subcommand)]
     Policy(PolicyCommand),
@@ -73,7 +82,7 @@ enum Command {
     Hook {
         #[arg(long, value_enum, default_value = "claude")]
         agent: agents::Agent,
-        /// Policy file, or a built-in name: starter, coding-agent, support-agent, data-analyst, mcp-client
+        /// Policy file, or a built-in name; `docs/policy.md` lists them
         #[arg(long, default_value = "coding-agent")]
         policy: String,
         #[arg(long, default_value = "~/.sekisho")]
@@ -143,6 +152,16 @@ enum Command {
         #[command(flatten)]
         runtime: Runtime,
     },
+    /// Scan a project again each time a file in it changes, until Ctrl-C
+    Watch {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Pauses, waiting approvals, the latest sessions and the state of the audit log
+    Status {
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
     /// Verify or show the audit log
     Audit {
         #[command(subcommand)]
@@ -161,6 +180,15 @@ enum Command {
         /// Only say whether a newer release exists
         #[arg(long)]
         check: bool,
+        /// This release instead of the latest; it may be older
+        #[arg(long, value_name = "1.2.3")]
+        version: Option<String>,
+        /// Go back to the binary before the last update
+        #[arg(long, conflicts_with_all = ["check", "version", "changelog"])]
+        rollback: bool,
+        /// Show what is new since this version
+        #[arg(long, conflicts_with_all = ["check", "version"])]
+        changelog: bool,
     },
     /// Run the benchmark suites and check the release gates
     Eval {
@@ -229,7 +257,12 @@ enum Scan {
         #[command(flatten)]
         report: Report,
     },
-    /// MCP client config files
+    /// The skills, plugins and MCP configs in your home directory that agents load in every project
+    Installed {
+        #[command(flatten)]
+        report: Report,
+    },
+    /// MCP client config files, and saved answers to `tools/list`
     Mcp {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
@@ -253,8 +286,23 @@ enum PolicyCommand {
         /// Must end in .signed.json
         #[arg(long)]
         output: PathBuf,
+        /// Last day on which the policy loads. After it, everything that uses the policy is refused
+        #[arg(long, value_name = "YYYY-MM-DD", value_parser = day)]
+        expires: Option<time::Date>,
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
+    },
+    /// Fetch a newer signed policy and keep the present one. Needs SEKISHO_POLICY_KEY
+    Pull {
+        /// An https:// address
+        url: String,
+        /// Must end in .signed.json
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Go back to the policy before the last `pull`
+    Rollback {
+        policy: PathBuf,
     },
     /// Run scripted scenarios against a policy. Exits 1 if a step gets another decision than expected
     Test {
@@ -269,6 +317,45 @@ enum CanaryCommand {
     New {
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum SkillCommand {
+    /// Fetch, scan, lock and install one skill. A blocked or incomplete one is not installed. Nothing in it is run
+    Install {
+        /// An https:// git address or a local folder
+        source: String,
+        /// Which skill, if there are several
+        #[arg(long)]
+        skill: Option<String>,
+        /// Folder for the skill. An existing skill is never replaced
+        #[arg(long, default_value = ".claude/skills")]
+        to: PathBuf,
+        #[arg(long, default_value = "sekisho.lock.json")]
+        lock: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpCommand {
+    /// Put `sekisho proxy` in front of the local servers of a config. Prints the new config unless --write is given
+    Wrap {
+        #[arg(default_value = ".mcp.json")]
+        config: PathBuf,
+        /// Policy file, or a built-in name
+        #[arg(long, default_value = "mcp-client")]
+        policy: String,
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+        #[arg(long, default_value = "sekisho.mcp.lock.json")]
+        pins: PathBuf,
+        /// Accept the tools that each server lists now and later. A changed tool is still refused
+        #[arg(long)]
+        pin: bool,
+        /// Change the file, and keep the old one next to it
+        #[arg(long)]
+        write: bool,
     },
 }
 
@@ -298,6 +385,9 @@ enum AuditCommand {
         runtime: Runtime,
         #[arg(long)]
         session: Option<String>,
+        /// jsonl: one entry per line. otel: OTLP JSON logs. ocsf: one OCSF event per line
+        #[arg(long, value_enum, default_value = "jsonl")]
+        format: LogFormat,
     },
     /// Write a signed copy of the audit log that `sekisho audit check` can verify on another machine
     Export {
@@ -316,11 +406,22 @@ enum AuditCommand {
         #[arg(long, value_name = "FINGERPRINT")]
         key: Option<String>,
     },
+    /// Turn an exported file into a Markdown report for a review. Exits as `audit check` does
+    Report {
+        file: PathBuf,
+        #[arg(long, value_enum)]
+        framework: report::Framework,
+        /// Fingerprint of the key you expect
+        #[arg(long, value_name = "FINGERPRINT")]
+        key: Option<String>,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
 }
 
 #[derive(Args)]
 struct Runtime {
-    /// Policy file, or a built-in name: starter, coding-agent, support-agent, data-analyst, mcp-client
+    /// Policy file, or a built-in name; `docs/policy.md` lists them
     #[arg(long, default_value = "starter")]
     policy: String,
     /// Directory for keys, approvals and the audit log
@@ -339,6 +440,13 @@ enum Format {
     Table,
     Json,
     Sarif,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum LogFormat {
+    Jsonl,
+    Otel,
+    Ocsf,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -655,6 +763,18 @@ fn run(command: Command) -> Result<i32> {
             let findings: Vec<_> = paths.iter().flat_map(|p| mcp::scan_config(p)).collect();
             report.emit(&findings, json!({}))
         }
+        Command::Scan(Scan::Installed { report }) => {
+            let (skills, configs) = adopt::installed(&std::env::home_dir().context("no home directory")?);
+            let results: Vec<_> = skills.iter().map(|s| sekisho_skills::scan_skill(s)).collect();
+            let mut findings: Vec<_> = results.iter().flat_map(|r| r.findings.clone()).collect();
+            findings.extend(configs.iter().flat_map(|c| mcp::scan_config(c)));
+            eprintln!("scanned: {} skills, {} MCP configs", skills.len(), configs.len());
+            report.emit(&findings, json!({"scanned": {"skills": skills.len(), "mcp_configs": configs.len()}}))
+        }
+        Command::Skill(SkillCommand::Install { source, skill, to, lock }) => adopt::install(&source, skill.as_deref(), &to, &lock),
+        Command::Mcp(McpCommand::Wrap { config, policy, state, pins, pin, write }) => {
+            adopt::wrap(&config, &adopt::Wrap { policy: &policy, state: &state, pins: &pins, pin, write })
+        }
         Command::Triage { report, send_to_typesafe, exit_test, state } => {
             let state = state_dir(&state)?;
             let key = if send_to_typesafe { Some(std::env::var("TYPESAFE_API_KEY").context("TYPESAFE_API_KEY is not set")?) } else { None };
@@ -691,7 +811,10 @@ fn run(command: Command) -> Result<i32> {
             Ok(0)
         }
         Command::Policy(PolicyCommand::Explain { policy }) => explain(&policy),
-        Command::Policy(PolicyCommand::Sign { policy, output, state }) => evidence::sign_policy(&open("starter", &state)?, &policy, &output),
+        Command::Policy(PolicyCommand::Sign { policy, output, expires, state }) => evidence::sign_policy(&open("starter", &state)?, &policy, expires, &output),
+        Command::Policy(PolicyCommand::Pull { url, output }) => ops::pull(&url, &output),
+        Command::Policy(PolicyCommand::Rollback { policy }) => ops::rollback(&policy),
+        Command::Status { state } => ops::status(&open("starter", &state)?),
         Command::Policy(PolicyCommand::Test { policy, cases }) => {
             let result = evals::scenarios(&cases, Some(&policy))?;
             let wrong = result["wrong"].as_array().context("no result")?;
@@ -769,17 +892,28 @@ fn run(command: Command) -> Result<i32> {
             }
             Ok(i32::from(!problems.is_empty()))
         }
-        Command::Audit { command: AuditCommand::Show { runtime, session } } => {
-            for e in runtime.open()?.audit_entries(session.as_deref())? {
-                println!("{}", safe(&e.to_string(), 1000));
+        Command::Audit { command: AuditCommand::Show { runtime, session, format } } => {
+            let entries = runtime.open()?.audit_entries(session.as_deref())?;
+            match format {
+                LogFormat::Jsonl => entries.iter().for_each(|e| println!("{}", safe(&e.to_string(), 1000))),
+                LogFormat::Otel => println!("{}", ops::otel(&entries)),
+                LogFormat::Ocsf => entries.iter().for_each(|e| println!("{}", ops::ocsf(e))),
             }
             Ok(0)
         }
         Command::Audit { command: AuditCommand::Export { runtime, session, output } } => evidence::export(&runtime.open()?, session.as_deref(), &output),
         Command::Audit { command: AuditCommand::Check { file, key } } => evidence::check(&file, key.as_deref()),
+        Command::Audit { command: AuditCommand::Report { file, framework, key, output } } => report::run(&file, framework, key.as_deref(), output.as_deref()),
         Command::Inventory { path, output } => inventory::run(&path, output.as_deref()),
-        Command::Update { check } => {
-            println!("{}", update::run(update::RELEASES, &std::env::current_exe()?, check)?);
+        Command::Watch { path } => ops::watch(&path),
+        Command::Update { check, version, rollback, changelog } => {
+            let exe = std::env::current_exe()?;
+            let said = match (rollback, changelog) {
+                (true, _) => update::rollback(&exe),
+                (_, true) => update::changelog(),
+                _ => update::run(update::RELEASES, &exe, check, version.as_deref()),
+            };
+            println!("{}", said?);
             Ok(0)
         }
         Command::Eval { suite, json, output } => {

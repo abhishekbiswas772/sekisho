@@ -82,6 +82,9 @@ pub fn scan_config(path: &Path) -> Vec<Finding> {
     static LOOPBACK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^http://(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)").expect("valid pattern"));
 
     let file = path.display().to_string();
+    if let Some(tools) = saved_tools(path) {
+        return scan_tools(&file, &tools);
+    }
     let servers = match read_config(path) {
         Ok(servers) => servers,
         Err(why) => return vec![Finding::new("SEK-MCP-900", "incomplete", Severity::High, file, 0, why).incomplete()],
@@ -112,6 +115,43 @@ pub fn scan_config(path: &Path) -> Vec<Finding> {
         let secret = strings(server).into_iter().chain([whole.as_str()]).any(|t| find_entities(t).iter().any(|s| s.entity == Some(Entity::Secret)));
         if secret {
             add("SEK-MCP-002", Severity::High, "a credential is written in the config", "Move it to a secret store and rotate it.");
+        }
+    }
+    out
+}
+
+/// The tools in a saved answer to `tools/list`, with or without its envelope. None for any other file.
+fn saved_tools(path: &Path) -> Option<Vec<Value>> {
+    let data: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    if data.get("mcpServers").is_some() || data.get("servers").is_some() {
+        return None;
+    }
+    [&data["result"]["tools"], &data["tools"]].into_iter().find_map(Value::as_array).cloned()
+}
+
+/// What the proxy checks when it lists tools, before the server is used.
+fn scan_tools(file: &str, tools: &[Value]) -> Vec<Finding> {
+    let (mut out, mut seen) = (Vec::new(), HashSet::new());
+    for tool in tools {
+        let Some(name) = tool["name"].as_str() else {
+            out.push(Finding::new("SEK-MCP-900", "incomplete", Severity::High, file, 0, "a tool has no name").incomplete());
+            continue;
+        };
+        if let Some(problem) = tool_problem(tool) {
+            let finding =
+                Finding::new("SEK-MCP-005", "mcp_tool", Severity::High, file, 0, format!("{name}: the definition is an attack on the model: {problem}"));
+            out.push(finding.fix("Do not use this server."));
+        }
+        if !seen.insert(name.to_lowercase()) {
+            let finding = Finding::new(
+                "SEK-MCP-006",
+                "mcp_tool",
+                Severity::High,
+                file,
+                0,
+                format!("{name}: two tools have this name, so one can stand in for the other"),
+            );
+            out.push(finding.fix("Ask the author for distinct names, or do not use this server."));
         }
     }
     out

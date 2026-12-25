@@ -24,7 +24,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: shellcheck --severity=warning examples/demo.sh examples/pre-push .github/scripts/*.sh
+      - run: shellcheck --severity=warning examples/demo.sh examples/pre-push packaging/install.sh .github/scripts/*.sh
 
   test:
     name: Test (${{ matrix.os }})
@@ -100,6 +100,20 @@ jobs:
       - env: {OUTCOME: "${{ steps.bad.outcome }}", SARIF: "${{ steps.bad.outputs.sarif }}"}
         run: test "$OUTCOME" = failure && grep -q SEK-P2X-CMD-001 "$SARIF"
 
+  container:
+    name: Container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: .github/scripts/make-samples.sh samples
+      - run: docker build -q -f packaging/Dockerfile -t sekisho .
+      - run: |
+          scan() { docker run --rm --network none --read-only -v "$PWD/samples/$1:/work:ro" sekisho scan all . --no-report; }
+          scan clean
+          status=0; scan bad || status=$?
+          [ "$status" -eq 1 ]
+
   dependencies:
     name: Licenses and advisories
     runs-on: ubuntu-latest
@@ -111,7 +125,7 @@ jobs:
   ci:
     name: CI passed
     if: always()
-    needs: [lint, test, end-to-end, python, action, dependencies]
+    needs: [lint, test, end-to-end, python, action, container, dependencies]
     runs-on: ubuntu-latest
     steps:
       - env: {RESULTS: "${{ join(needs.*.result, ' ') }}"}

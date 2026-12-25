@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abhishekbiswas772.github.io/sekisho/schemas/scan.schema.json",
+  "title": "Sekisho scan result",
+  "description": "Output of `sekisho scan ... --format json`. A scan may add more keys, such as `skills` or `scanned`.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "tool": {
+      "const": "sekisho"
+    },
+    "version": {
+      "type": "string"
+    },
+    "verdict": {
+      "enum": [
+        "clean",
+        "review",
+        "block",
+        "incomplete"
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule": {
+            "type": "string",
+            "pattern": "^SEK-"
+          },
+          "category": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "1-based; 0 for the whole file"
+          },
+          "message": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "remediation": {
+            "type": "string"
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "incomplete": {
+            "type": "boolean"
+          },
+          "known": {
+            "type": "boolean",
+            "description": "Accepted in a baseline"
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "rule",
+          "category",
+          "severity",
+          "confidence",
+          "path",
+          "line",
+          "message",
+          "evidence",
+          "remediation",
+          "trace",
+          "incomplete",
+          "mappings"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool",
+    "version",
+    "verdict",
+    "findings"
+  ],
+  "additionalProperties": true
+}

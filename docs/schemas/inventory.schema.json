@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abhishekbiswas772.github.io/sekisho/schemas/inventory.schema.json",
+  "title": "Sekisho inventory",
+  "description": "The part of CycloneDX 1.6 that `sekisho inventory` writes.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "bomFormat": {
+      "const": "CycloneDX"
+    },
+    "specVersion": {
+      "const": "1.6"
+    },
+    "version": {
+      "const": 1
+    },
+    "serialNumber": {
+      "type": "string",
+      "pattern": "^urn:uuid:"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "application",
+              "library"
+            ]
+          },
+          "bom-ref": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^sekisho:"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "type",
+          "bom-ref",
+          "name",
+          "properties"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "compositions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "aggregate": {
+            "enum": [
+              "unknown",
+              "incomplete"
+            ]
+          }
+        },
+        "required": [
+          "aggregate"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "$schema",
+    "bomFormat",
+    "specVersion",
+    "version",
+    "serialNumber",
+    "metadata",
+    "components",
+    "compositions"
+  ],
+  "additionalProperties": false
+}

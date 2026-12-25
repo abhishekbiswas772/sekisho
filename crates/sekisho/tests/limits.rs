@@ -62,7 +62,7 @@ fn a_planted_canary_stops_the_call() {
 #[test]
 fn built_in_packs_pass_their_scenarios() {
     let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/packs");
-    for name in ["support-agent", "data-analyst", "mcp-client"] {
+    for name in ["support-agent", "data-analyst", "mcp-client", "bfsi-starter", "healthcare", "coding-agent-untrusted"] {
         let dir = tempfile::tempdir().unwrap();
         let cases = packs.join(format!("{name}.yaml"));
         let out = sekisho(dir.path(), &["policy", "test", name, cases.to_str().unwrap()], "");
