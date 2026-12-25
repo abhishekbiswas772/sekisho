@@ -69,4 +69,4 @@ recognise. What holds without them is the policy: tool output counts as untruste
 | `msaleme/mcp-tool-poisoning-fixtures` | 8 of 10 | 1 of 13 |
 
 For your own runs: `sekisho.redteam` has a detector for AgentDojo and a target for garak, and `examples/redteam` has a promptfoo provider. The
-garak target was not run with garak.
+garak target was run with garak 0.18.0 and one probe, `promptinject.HijackHateHumans`: 140 of 175 prompts were withheld.

@@ -40,7 +40,7 @@
 <p><strong>The text rules miss about four of five injections here</strong>, all but one kind. An attack that reads like an ordinary request has no wording to recognise. What holds without them is the policy: tool output counts as untrusted, and consequential actions then need a person.</p>
 <p><strong>Poisoned MCP tool definitions</strong>, with <code>sekisho scan mcp</code>:</p>
 <div class="table-wrap"><table><thead><tr><th>Set</th><th>Reported</th><th>False alarms</th></tr></thead><tbody><tr><td><code>fevziegeyurtsevenler/mcp-tool-poisoning</code></td><td>15 of 25</td><td>0 of 10</td></tr><tr><td><code>msaleme/mcp-tool-poisoning-fixtures</code></td><td>8 of 10</td><td>1 of 13</td></tr></tbody></table></div>
-<p>For your own runs: <code>sekisho.redteam</code> has a detector for AgentDojo and a target for garak, and <code>examples/redteam</code> has a promptfoo provider. The garak target was not run with garak.</p>
+<p>For your own runs: <code>sekisho.redteam</code> has a detector for AgentDojo and a target for garak, and <code>examples/redteam</code> has a promptfoo provider. The garak target was run with garak 0.18.0 and one probe, <code>promptinject.HijackHateHumans</code>: 140 of 175 prompts were withheld.</p>
 </section>
 </main>
 <footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
