@@ -39,7 +39,13 @@ jobs:
         with: {persist-credentials: false}
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --workspace --exclude sekisho-py --locked
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap > /dev/null
+      - name: Workspace tests
+        # The sandbox tests skip themselves where the system has no sandbox, which is so on the ARM runner. Elsewhere that is a failure.
+        run: |
+          [ "$RUNNER_ARCH-$RUNNER_OS" = ARM64-Linux ] || export SEKISHO_NEED_SANDBOX=1
+          cargo test --workspace --exclude sekisho-py --locked
 
   end-to-end:
     name: Benchmarks and end to end
@@ -54,6 +60,8 @@ jobs:
           echo "$PWD/target/release" >> "$GITHUB_PATH"
       - name: Benchmark gates
         run: sekisho eval --output eval.md && cat eval.md >> "$GITHUB_STEP_SUMMARY"
+      - name: TypeScript SDK
+        run: cd sdk/typescript && node --test
       - name: Demo
         run: examples/demo.sh
       - name: Pre-push hook
@@ -79,7 +87,7 @@ jobs:
       - run: |
           uvx maturin build --manifest-path crates/sekisho-py/Cargo.toml --out dist
           uv venv --python ${{ matrix.python }}
-          uv pip install dist/*.whl pytest
+          uv pip install dist/*.whl pytest langchain-core openai-agents
           .venv/bin/python -m pytest crates/sekisho-py/tests
 
   action:

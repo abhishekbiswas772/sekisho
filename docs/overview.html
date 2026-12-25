@@ -73,6 +73,8 @@ chmod +x .git/hooks/pre-push</code></pre>
 guard = Guard(&quot;policy.yaml&quot;, &quot;/var/lib/my-agent/sekisho&quot;)
 session = guard.start_session()
 page = guard.call(session, &quot;docs.search&quot;, {&quot;q&quot;: &quot;refund&quot;}, search)  # raises Denied or ApprovalRequired</code></pre>
+<p>With LangChain, the OpenAI Agents SDK or CrewAI, wrap each function first: <code>guarded(guard, session, &quot;docs.search&quot;, search)</code> from <code>sekisho.adapters</code>.</p>
+<p><strong>TypeScript agents.</strong> The <a href="https://github.com/abhishekbiswas772/sekisho/blob/main/sdk/typescript/README.md">SDK</a> has the same guard and sinks, and wraps tools of the Vercel AI SDK, LangChain.js and the OpenAI Agents SDK. It is not on npm yet.</p>
 <p>The <a href="https://abhishekbiswas772.github.io/sekisho/">developer guide</a> covers the MCP proxy, approvals, policies and SARIF.</p>
 </section>
 <section>

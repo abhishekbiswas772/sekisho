@@ -2,6 +2,7 @@
 //!
 //! The proxy is the only path between client and server, so if it stops, traffic stops.
 
+use crate::jail;
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use sekisho_core::canon::sha256_hex;
@@ -513,18 +514,22 @@ fn pump(source: impl Read, mut each: impl FnMut(Value) -> Result<()>) -> Result<
     }
 }
 
-pub fn run_proxy(proxy: Proxy, command: &[String], env_names: &[String]) -> Result<i32> {
+/// With `limits`, the server runs in the sandbox.
+pub fn run_proxy(proxy: Proxy, command: &[String], env_names: &[String], limits: Option<&jail::Limits>) -> Result<i32> {
     let (program, args) = command.split_first().context("give the server command after --")?;
     let keep = ENV_KEEP.iter().copied().chain(env_names.iter().map(String::as_str));
     let env: Vec<_> = keep.filter_map(|k| Some((k, std::env::var_os(k)?))).collect();
-    let mut child = Command::new(program)
-        .args(args)
-        .env_clear()
-        .envs(env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("cannot start {program}"))?;
+    // Kept until the server has ended: it owns the server's home folder.
+    let mut jailed = limits.map(|limits| jail::jail(command, limits, &std::env::current_dir()?)).transpose()?;
+    let mut plain = Command::new(program);
+    let start = match &mut jailed {
+        Some(jailed) => {
+            jail::pass(&mut jailed.command, env_names);
+            &mut jailed.command
+        }
+        None => plain.args(args).env_clear().envs(env),
+    };
+    let mut child = start.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().with_context(|| format!("cannot start {program}"))?;
     let output = child.stdout.take().context("server has no stdout")?;
     let (proxy, input) = (Arc::new(proxy), Arc::new(Mutex::new(child.stdin.take())));
     let client = Arc::new(Mutex::new(std::io::stdout()));

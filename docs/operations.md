@@ -54,6 +54,26 @@ Until you pin the tools of a server they are refused; look at what it lists, the
 A saved answer to `tools/list` can be checked before you use a server: `sekisho scan mcp tools.json`. It finds definitions that address the
 model and two tools with one name.
 
+## Limit what a program can reach
+
+```sh
+sekisho egress --allow api.example.com                        # only a proxy
+sekisho sandbox --allow api.example.com -- node agent.js       # proxy and sandbox
+sekisho proxy --name files --sandbox --write ./data -- npx some-server@1.2.3
+sekisho skill try ./skills/pdf-tools -- python3 scripts/run.py
+```
+
+- **`egress`** passes `https` connections to the listed hosts on port 443 and refuses the rest, private and metadata addresses included. A program
+  that ignores `HTTPS_PROXY` goes around it. The proxy sees host names, not content, so data can still leave to a listed host.
+- **`sandbox`** makes that proxy the only network. The program gets an empty home folder, reads the current folder but not your home folder, and
+  changes only what `--write` names. `--read` adds a folder. The rest of the system stays readable. Environment variables pass only with `--env`.
+- **`proxy --sandbox`** runs an MCP server that way.
+- **`skill try`** runs one command on a copy of a skill, with decoy keys in the home folder, and lists the hosts, the files, and copies of a decoy.
+  It exits with 1 if a host was refused or a decoy was copied. A clean result proves little: a skill can notice the sandbox.
+
+This uses `sandbox-exec` on macOS, which Apple calls deprecated, and `bwrap` on Linux. Without the tool nothing is started. It lowers the damage of a
+careless or simple hostile program. It has not been tested against deliberate escapes. For code you believe to be hostile, use a virtual machine.
+
 ## Day to day
 
 ```sh
