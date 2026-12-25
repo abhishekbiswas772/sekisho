@@ -36,8 +36,9 @@ tools:
           - '\bsekisho\s[^;&|]*\s--(accept|pin)\b'
           - '\bsekisho\s[^;&|]*\bscan\s[^;&|]*\s--lock\b'
           - '\bsekisho\s+(-\S+\s+(\S+\s+)?)*(skill\s+install|mcp\s+wrap)\b'
-          # a person signs policies
-          - '\bsekisho\s[^;&|]*\bpolicy\s+(-\S+\s+(\S+\s+)?)*sign\b'
+          # a person signs and replaces policies, and replaces sekisho itself
+          - '\bsekisho\s[^;&|]*\bpolicy\s+(-\S+\s+(\S+\s+)?)*(sign|pull|rollback)\b'
+          - '\bsekisho\s+update\b'
           # raw sockets
           - '\b(nc|ncat|netcat)\s[^;&|]*\s\d+\b'
           - '\bsocat\s'
