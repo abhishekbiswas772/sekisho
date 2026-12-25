@@ -8,7 +8,7 @@ Not built yet, or built and not proven. The order is a guess; an issue with a re
 - Live tests of the Codex and Gemini CLI hooks, and the rest of the Cursor test
 - Publishing to crates.io, PyPI, npm, a Homebrew tap and a container registry
 - Blind sets for skills, TypeScript and names, written by someone who has not read the rules
-- Results of the local classifier with a real model, and of garak
+- Results of the local classifier with a real model
 
 **Then**
 
