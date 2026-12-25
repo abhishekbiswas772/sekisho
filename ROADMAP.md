@@ -1,37 +1,24 @@
 # Roadmap
 
-Not built yet. The order is a guess; an issue with a real use case moves an item up.
+Not built yet, or built and not proven. The order is a guess; an issue with a real use case moves an item up.
 
-**Next: easier to adopt**
+**Next**
 
+- Better detection of injections that read like an ordinary request: AgentDojo shows that the text rules miss most of them
 - Live tests of the Codex and Gemini CLI hooks, and the rest of the Cursor test
-- Publishing to crates.io, PyPI, a Homebrew tap and a container registry
-- Fresh blind sets for skills, TypeScript, names and poisoned MCP tools
-- An optional local classifier for text, off by default, that can only make a decision stricter
-- Addresses outside India and the US. Names and addresses in `scan`
+- Publishing to crates.io, PyPI, npm, a Homebrew tap and a container registry
+- Blind sets for skills, TypeScript and names, written by someone who has not read the rules
+- Results of the local classifier with a real model
 
-**Then: wider coverage**
+**Then**
 
 - Tests of the sandbox against deliberate escapes, and on more Linux systems
-- The TypeScript SDK on npm
-- Inventory, policy and benchmark results in the evidence report, and MITRE ATLAS
-- Signed rule updates
-- A scan of MCP server code
-- An inventory across projects
-- Editor diagnostics
+- A first published rule bundle
+- Streaming for A2A, and messages that a remote MCP server sends on its own
 
 **Before 1.0**
 
 - A penetration test by an outside company, with a published summary
-- Red-team adapters for promptfoo, garak and AgentDojo, with published results
-- The Guardian for several local clients: a key for each, read timeouts and TLS
-- A quick start in Hindi, a command reference and migration notes
-
-**After 1.0**
-
-- HTTP transport for the MCP proxy, and OAuth with credentials kept from the agent
-- Agent-to-agent (A2A) messages
-- Text hidden in images, audio and PDF layout
 
 **Not planned now**
 

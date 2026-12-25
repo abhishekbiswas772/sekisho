@@ -228,6 +228,14 @@ impl Guard {
             d.signals.extend(one.signals);
             one.value.as_str().unwrap_or_default().to_string()
         });
+        // Only what the rules let through, so its answer never makes a decision milder.
+        if channel.untrusted()
+            && d.disposition != Disposition::Deny
+            && let Some(why) = self.policy.classifier.as_ref().and_then(|c| c.judge(&strings(content)))
+        {
+            d.tighten(Disposition::Deny, why);
+            d.value = map_all(content, &mut |_| "[sekisho withheld this content: classifier]".into());
+        }
         let canary = self.find_canary(&strings(content))? == Search::Found;
         if canary {
             d.reasons.push("canary_seen: this content holds a planted canary token, so the session counts as sensitive".into());

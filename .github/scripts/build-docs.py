@@ -109,6 +109,31 @@ PAGES = [
         "description": "Sekisho benchmark results: injection texts by language, skills, Python flaws, personal data, guard scenarios and speed.",
     },
     {
+        "source": "commands.html",
+        "md": "docs/commands.md",
+        "title": "Command reference",
+        "nav": "Commands",
+        "tagline": "Every command and option.",
+        "description": "Reference of all sekisho commands, options and defaults.",
+    },
+    {
+        "source": "migration.html",
+        "md": "docs/migration.md",
+        "title": "Moving from 0.3",
+        "nav": "Migration",
+        "tagline": "What to check when you update from version 0.3.",
+        "description": "What changes when you update Sekisho from version 0.3.",
+    },
+    {
+        "source": "hindi.html",
+        "md": "docs/hindi.md",
+        "title": "हिंदी में शुरुआत",
+        "nav": "हिंदी",
+        "tagline": "इंस्टॉल, जाँच, पहरा और मंज़ूरी।",
+        "description": "Sekisho quick start in Hindi: install, scan a project, guard an agent and approve calls.",
+        "lang": "hi",
+    },
+    {
         "source": "changelog.html",
         "md": "CHANGELOG.md",
         "title": "Changelog",
@@ -479,7 +504,7 @@ def render_page(page: dict) -> str:
 
     return (
         "<!DOCTYPE html>\n"
-        '<html lang="en"><head><meta charset="utf-8">'
+        f'<html lang="{page.get("lang", "en")}"><head><meta charset="utf-8">'
         f"<title>{title}</title>\n"
         f'<meta name="description" content="{description}">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'

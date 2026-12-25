@@ -54,7 +54,14 @@ fn answer(guard: &Guard, r: &Value) -> Result<Value> {
             decision(guard, Some(&tool), &guard.authorize(&session()?, &tool, &args, true, None)?)
         }
         "verify_audit" => json!(guard.verify_audit()?),
-        "scan" => json!(sense::scan(&field::<String>(r, "text")?, field(r, "channel")?)),
+        "scan" => {
+            let text = field::<String>(r, "text")?;
+            let mut signals = sense::scan(&text, field(r, "channel")?);
+            if or(r, "people", false)? {
+                signals.extend(sense::find_people(&text));
+            }
+            json!(signals)
+        }
         "check_sql" => json!(sinks::check_sql(&field::<String>(r, "sql")?, &field::<Vec<String>>(r, "tables")?, field(r, "dialect")?)?),
         "check_email" => {
             sinks::check_email(&field::<Vec<String>>(r, "recipients")?, &field::<String>(r, "subject")?, &field::<Vec<String>>(r, "allow")?)?;

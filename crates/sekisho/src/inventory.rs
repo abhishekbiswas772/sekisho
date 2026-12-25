@@ -3,55 +3,45 @@
 //! Nothing is started, imported or fetched. A config can hold secrets in any argument, so only recognised parts are copied out of it.
 
 use crate::{mcp, mcp_configs, write_plain};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use sekisho_core::finding::safe;
 use sekisho_core::sense::{Entity, find_entities, redact};
 use sekisho_p2x::{Skips, left_out, sdk_imports};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-pub fn run(root: &Path, output: Option<&Path>) -> Result<i32> {
-    ensure!(root.is_dir(), "{} is not a directory", root.display());
+pub fn run(roots: &[PathBuf], installed: bool, output: Option<&Path>) -> Result<i32> {
     let (mut components, mut gaps) = (Vec::new(), Vec::new());
-    // Relative, because the file is made to be passed on and the full path names a person.
-    let place = |path: &str| match Path::new(path).strip_prefix(root) {
-        Ok(inside) if inside.as_os_str().is_empty() => ".".to_string(),
-        Ok(inside) => inside.display().to_string(),
-        Err(_) => path.to_string(),
-    };
-
-    for dir in sekisho_skills::discover_except(root, |dir| left_out(dir, Skips::Default)) {
-        let skill = sekisho_skills::scan_skill(&dir);
-        let path = place(&skill.path);
-        let mut facts = vec![("sekisho:path", path.clone())];
-        facts.extend(skill.capabilities.iter().map(|c| ("sekisho:capability", c.clone())));
-        facts.extend(skill.hosts.iter().map(|h| ("sekisho:host", h.clone())));
-        match &skill.package_hash {
-            Some(hash) => facts.push(("sekisho:package_hash", hash.clone())),
-            None => gaps.push(format!("{path}: the skill could not be read in full")),
-        }
-        components.push(component("application", "agent-skill", &path, &skill.name, &facts));
-    }
-
-    for config in mcp_configs(root) {
-        let path = place(&config.path().display().to_string());
-        match mcp::read_config(config.path()) {
-            Ok(servers) => components.extend(servers.iter().map(|(name, server)| {
-                let mut facts = vec![("sekisho:path", path.clone())];
-                facts.extend(server_facts(server));
-                component("application", "mcp-server", &format!("{path}#{name}"), name, &facts)
-            })),
-            Err(why) => gaps.push(format!("{path}: {why}")),
+    for root in roots {
+        ensure!(root.is_dir(), "{} is not a directory", root.display());
+        // With several projects, the folder name says which one a path belongs to.
+        let name = root.canonicalize()?.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let label = if roots.len() > 1 || installed { format!("{name}/") } else { String::new() };
+        let skills = sekisho_skills::discover_except(root, |dir| left_out(dir, Skips::Default));
+        let configs: Vec<_> = mcp_configs(root).into_iter().map(walkdir::DirEntry::into_path).collect();
+        collect(root, &label, &skills, &configs, &mut components, &mut gaps);
+        let imports = sdk_imports(root, Skips::Default);
+        gaps.extend(imports.gaps.into_iter().map(|f| format!("{}: {}", f.path, f.message)));
+        for (sdk, files) in imports.sdks {
+            let facts: Vec<_> = files.iter().map(|f| ("sekisho:imported_by", place(root, &label, f))).collect();
+            components.push(component("library", "python-llm-sdk", &format!("{label}{sdk}"), &sdk, &facts));
         }
     }
-
-    let imports = sdk_imports(root, Skips::Default);
-    gaps.extend(imports.gaps.into_iter().map(|f| format!("{}: {}", f.path, f.message)));
-    for (sdk, files) in imports.sdks {
-        let facts: Vec<_> = files.iter().map(|f| ("sekisho:imported_by", place(f))).collect();
-        components.push(component("library", "python-llm-sdk", &sdk, &sdk, &facts));
+    if installed {
+        let home = std::env::home_dir().context("no home directory")?;
+        let (skills, configs) = crate::adopt::installed(&home);
+        collect(&home, "~/", &skills, &configs, &mut components, &mut gaps);
+    }
+    // Two projects can have the same folder name, and references must be unique.
+    let mut seen = std::collections::HashMap::new();
+    for one in &mut components {
+        let reference = one["bom-ref"].as_str().unwrap_or_default().to_string();
+        let n = seen.entry(reference.clone()).and_modify(|n| *n += 1).or_insert(1);
+        if *n > 1 {
+            one["bom-ref"] = format!("{reference}#{n}").into();
+        }
     }
 
     let found = components.len();
@@ -75,6 +65,41 @@ pub fn run(root: &Path, output: Option<&Path>) -> Result<i32> {
         eprintln!("not read: {}", safe(gap, 300));
     }
     Ok(if gaps.is_empty() { 0 } else { 3 })
+}
+
+/// Relative, because the file is made to be passed on and the full path names a person.
+fn place(root: &Path, label: &str, path: &str) -> String {
+    match Path::new(path).strip_prefix(root) {
+        Ok(inside) if inside.as_os_str().is_empty() => if label.is_empty() { "." } else { label.trim_end_matches('/') }.to_string(),
+        Ok(inside) => format!("{label}{}", inside.display()),
+        Err(_) => path.to_string(),
+    }
+}
+
+fn collect(root: &Path, label: &str, skills: &[PathBuf], configs: &[PathBuf], components: &mut Vec<Value>, gaps: &mut Vec<String>) {
+    for dir in skills {
+        let skill = sekisho_skills::scan_skill(dir);
+        let path = place(root, label, &skill.path);
+        let mut facts = vec![("sekisho:path", path.clone())];
+        facts.extend(skill.capabilities.iter().map(|c| ("sekisho:capability", c.clone())));
+        facts.extend(skill.hosts.iter().map(|h| ("sekisho:host", h.clone())));
+        match &skill.package_hash {
+            Some(hash) => facts.push(("sekisho:package_hash", hash.clone())),
+            None => gaps.push(format!("{path}: the skill could not be read in full")),
+        }
+        components.push(component("application", "agent-skill", &path, &skill.name, &facts));
+    }
+    for config in configs {
+        let path = place(root, label, &config.display().to_string());
+        match mcp::read_config(config) {
+            Ok(servers) => components.extend(servers.iter().map(|(name, server)| {
+                let mut facts = vec![("sekisho:path", path.clone())];
+                facts.extend(server_facts(server));
+                component("application", "mcp-server", &format!("{path}#{name}"), name, &facts)
+            })),
+            Err(why) => gaps.push(format!("{path}: {why}")),
+        }
+    }
 }
 
 fn component(kind: &str, what: &str, place: &str, name: &str, facts: &[(&str, String)]) -> Value {

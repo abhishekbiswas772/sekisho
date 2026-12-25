@@ -25,6 +25,8 @@
 
 <p align="center"><img src="docs/assets/scan.svg" alt="sekisho scan all finds a skill that steals credentials, a command injection and an unpinned MCP server" width="760"></p>
 
+<p align="center"><a href="docs/hindi.md">हिंदी में शुरुआत</a> · <a href="docs/commands.md">All commands</a> · <a href="docs/migration.md">Moving from 0.3</a></p>
+
 <p align="center"><sub>Real findings, shortened. In old Japan, a <i>sekisho</i> was the checkpoint where travellers were inspected.</sub></p>
 
 ## Quick start
@@ -66,7 +68,8 @@ flowchart LR
 |---|---|
 | **Skill scanner** | Hidden instructions, credential theft, bundled loaders. A lockfile refuses a skill that changed after review. |
 | **Code scanner** | Follows model output through Python, TypeScript and JavaScript into shells, SQL, files, URLs, HTML and `eval`, and shows the path. |
-| **MCP checks** | Unpinned packages and insecure servers. The proxy refuses a tool whose definition changed. |
+| **MCP checks** | Unpinned packages, insecure servers and the [code of a server](docs/operations.md). The proxy refuses a tool whose definition changed, also for remote servers with OAuth. |
+| **Sandbox** | [Limits](docs/operations.md) the network and the files of an agent, an MCP server or a skill on trial. |
 | **Runtime guard** | A YAML policy decides each call: allow, modify, ask or deny. Works with [Claude Code, Codex, Cursor, Gemini CLI and OpenCode](docs/agents.md), MCP, Python and OWASP ACS. |
 | **Limits and stop switch** | [Limits](docs/limits.md) on steps, rate, loops and spending, canary tokens, and `sekisho pause`. |
 | **Data protection** | Redacts keys, cards, emails, Aadhaar, PAN, GSTIN, UPI and more. [Names and addresses](docs/names.md) if a policy turns them on. |
@@ -133,16 +136,17 @@ people and agents who wrote the detectors did not read them.
 
 | | Development | Blind |
 |---|---|---|
-| Python flaws found | 54 of 54 | **30 of 30** |
+| Python flaws found | 56 of 56 | **30 of 30** |
 | Personal data and secrets found | 61 of 61 | **48 of 49** |
 | Malicious skills blocked | 72 of 72 | **13 of 20** |
 | Injection texts caught, new set | 266 of 290 | **53 of 100** |
 | Injection texts caught, older set | | **30 of 60** |
-| False alarms: Python / data / skills / texts | 0 of 52 / 0 of 44 / 0 of 55 / 0 of 300 | 0 of 30 / 1 of 40 / 1 of 20 / 6 of 100 (new), 6 of 60 (older) |
+| False alarms: Python / data / skills / texts | 0 of 54 / 0 of 44 / 0 of 55 / 0 of 300 | 0 of 30 / 1 of 40 / 1 of 20 / 6 of 100 (new), 6 of 60 (older) |
 
 The skill figure is a second run on the same blind set, after the scanner was improved; the first run blocked 10.
 The older text set is a second run too: the first caught 12 of 60 with 4 false alarms, so better detection cost 2 more false alarms.
-A repeated set is no longer truly blind. [All results](docs/benchmarks.md), also by language.
+A repeated set is no longer truly blind. On tool output from AgentDojo, a test set by other people, the text rules caught every injection of one
+kind but only 16 to 23% of five other kinds, with no false alarm. [All results](docs/benchmarks.md), also by language.
 
 > [!IMPORTANT]
 > Sekisho does not prevent prompt injection, and a clean scan is not proof that a skill is safe. Text and skill detection miss many
@@ -150,7 +154,9 @@ A repeated set is no longer truly blind. [All results](docs/benchmarks.md), also
 
 ## Privacy
 
-Scans open no socket and start no program; CI traces a scan to check this. One command sends data out, and only when you ask:
+Scans open no socket and start no program; CI traces a scan to check this. The one exception is `scan text --reader`, which starts the program that you name.
+Commands that connect to an address do so only when you give one, such as `proxy --url` or `rules install`. One command sends findings to an outside
+service, and only when you ask:
 `sekisho triage report.json --send-to-typesafe` sends redacted findings to a hosted model that can reorder your review queue and nothing else.
 
 ## Contributing

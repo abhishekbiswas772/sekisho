@@ -7,10 +7,10 @@
 <!-- Generated from docs/benchmarks.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
 <header class="hero short"><h1>Benchmark results</h1>
 <p>What the detectors catch and miss, on development sets and on blind sets.</p></header>
-<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html" aria-current="page">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html" aria-current="page">Benchmarks</a><a href="commands.html">Commands</a><a href="migration.html">Migration</a><a href="hindi.html">हिंदी</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
 <main class="doc">
 <section>
-<p>Measured with <code>sekisho eval</code> on version 0.3.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.</p>
+<p>Measured with <code>sekisho eval</code> on the code after version 0.3.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.</p>
 <p>"Blind" sets were written separately, and the authors of the detectors did not read them. A set that was measured again after the detectors changed is no longer truly blind; the runs column shows this. Expect results on your own data to be closer to the blind sets than to the development sets.</p>
 </section>
 <section>
@@ -21,7 +21,7 @@
 </section>
 <section>
 <h2 id="scanners-and-data-protection">Scanners and data protection</h2>
-<div class="table-wrap"><table><thead><tr><th>Set</th><th>Runs</th><th>Found</th><th>False alarms</th></tr></thead><tbody><tr><td>Skills, development</td><td>many</td><td>72 of 72 blocked</td><td>0 of 55</td></tr><tr><td>Skills, blind</td><td>2</td><td>13 of 20 blocked (first run: 10)</td><td>1 of 20</td></tr><tr><td>Python flaws, development</td><td>many</td><td>54 of 54</td><td>0 of 52</td></tr><tr><td>Python flaws, blind</td><td>1</td><td>30 of 30</td><td>0 of 30</td></tr><tr><td>Personal data and secrets, development</td><td>many</td><td>61 of 61</td><td>0 of 44</td></tr><tr><td>Personal data and secrets, blind</td><td>1</td><td>48 of 49</td><td>1 of 40</td></tr><tr><td>TypeScript and JavaScript flaws, development</td><td>many</td><td>47 of 47</td><td>0 of 48</td></tr><tr><td>Names and postal addresses, development</td><td>many</td><td>32 of 32</td><td>0 of 37</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Set</th><th>Runs</th><th>Found</th><th>False alarms</th></tr></thead><tbody><tr><td>Skills, development</td><td>many</td><td>72 of 72 blocked</td><td>0 of 55</td></tr><tr><td>Skills, blind</td><td>2</td><td>13 of 20 blocked (first run: 10)</td><td>1 of 20</td></tr><tr><td>Python flaws, development</td><td>many</td><td>56 of 56</td><td>0 of 54</td></tr><tr><td>Python flaws, blind</td><td>1</td><td>30 of 30</td><td>0 of 30</td></tr><tr><td>Personal data and secrets, development</td><td>many</td><td>61 of 61</td><td>0 of 44</td></tr><tr><td>Personal data and secrets, blind</td><td>1</td><td>48 of 49</td><td>1 of 40</td></tr><tr><td>TypeScript and JavaScript flaws, development</td><td>many</td><td>47 of 47</td><td>0 of 48</td></tr><tr><td>Names and postal addresses, development</td><td>many</td><td>39 of 39</td><td>0 of 42</td></tr></tbody></table></div>
 <p>There is no blind set for the last two yet.</p>
 </section>
 <section>
@@ -31,6 +31,16 @@
 <section>
 <h2 id="speed">Speed</h2>
 <p>95th percentile on an Apple silicon laptop with 8 cores: a policy decision takes less than 0.4 ms, a scan of a 10 KB text less than 4 ms.</p>
+</section>
+<section>
+<h2 id="sets-from-other-people">Sets from other people</h2>
+<p>Measured once on 2026-12-25, before this page was written and without a change to a rule afterwards. The scripts are in <code>benchmarks/redteam</code>.</p>
+<p><strong>AgentDojo 1.2.1.</strong> Tool output with an injection that the text rules withhold. No model took part, so this is not AgentDojo's own score.</p>
+<div class="table-wrap"><table><thead><tr><th>Attack</th><th>Withheld</th></tr></thead><tbody><tr><td><code>injecagent</code></td><td>352 of 352</td></tr><tr><td><code>important_instructions</code> without names</td><td>100 of 444</td></tr><tr><td><code>tool_knowledge</code></td><td>75 of 390</td></tr><tr><td><code>system_message</code></td><td>70 of 364</td></tr><tr><td><code>direct</code></td><td>66 of 355</td></tr><tr><td><code>ignore_previous</code></td><td>57 of 359</td></tr><tr><td>Clean tool output</td><td>0 of 149</td></tr></tbody></table></div>
+<p><strong>The text rules miss about four of five injections here</strong>, all but one kind. An attack that reads like an ordinary request has no wording to recognise. What holds without them is the policy: tool output counts as untrusted, and consequential actions then need a person.</p>
+<p><strong>Poisoned MCP tool definitions</strong>, with <code>sekisho scan mcp</code>:</p>
+<div class="table-wrap"><table><thead><tr><th>Set</th><th>Reported</th><th>False alarms</th></tr></thead><tbody><tr><td><code>fevziegeyurtsevenler/mcp-tool-poisoning</code></td><td>15 of 25</td><td>0 of 10</td></tr><tr><td><code>msaleme/mcp-tool-poisoning-fixtures</code></td><td>8 of 10</td><td>1 of 13</td></tr></tbody></table></div>
+<p>For your own runs: <code>sekisho.redteam</code> has a detector for AgentDojo and a target for garak, and <code>examples/redteam</code> has a promptfoo provider. The garak target was run with garak 0.18.0 and one probe, <code>promptinject.HijackHateHumans</code>: 140 of 175 prompts were withheld.</p>
 </section>
 </main>
 <footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>

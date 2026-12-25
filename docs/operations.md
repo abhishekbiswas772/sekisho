@@ -51,8 +51,24 @@ sekisho mcp wrap .mcp.json --write    # changes it, and keeps the old one as .mc
 Each local server then starts through `sekisho proxy`, with the names of the variables it already had. A remote server is left as it is.
 Until you pin the tools of a server they are refused; look at what it lists, then start it once with `--pin`.
 
+### Remote servers and A2A agents
+
+```sh
+sekisho mcp login https://mcp.example.com/mcp                 # once, in your terminal and browser
+sekisho proxy --name example --url https://mcp.example.com/mcp
+sekisho a2a --name partner https://agent.example.com/a2a      # then give your agent http://127.0.0.1:8789
+```
+
+- **Remote MCP** uses Streamable HTTP. Pins, policy and screening are the same as for a local server. Messages that a server sends outside the
+  answer to a request are not fetched, and the older HTTP+SSE transport is not supported.
+- **Sign-in** is OAuth with PKCE. The token is saved in `~/.sekisho/mcp-login`, readable only by you, and sent only to that server. The agent does
+  not get it, but a program that runs as your user could read the file. `--bearer-env NAME` takes a token from a variable instead.
+- **A2A** covers JSON-RPC requests for messages and tasks. The policy sees them as `a2a.partner.message/send` and so on, and the answers count as
+  untrusted. Streaming, push notifications, gRPC and REST are refused. Any program on your machine can use the local address while it runs.
+
 A saved answer to `tools/list` can be checked before you use a server: `sekisho scan mcp tools.json`. It finds definitions that address the
-model and two tools with one name.
+model and two tools with one name. If you have the source of a server, `sekisho scan server DIR` follows the arguments that a model writes into
+shells, files, SQL and URLs, and looks for code that steals or hides something.
 
 ## Limit what a program can reach
 
@@ -74,11 +90,55 @@ sekisho skill try ./skills/pdf-tools -- python3 scripts/run.py
 This uses `sandbox-exec` on macOS, which Apple calls deprecated, and `bwrap` on Linux. Without the tool nothing is started. It lowers the damage of a
 careless or simple hostile program. It has not been tested against deliberate escapes. For code you believe to be hostile, use a virtual machine.
 
+## Documents, pictures and sound
+
+```sh
+sekisho scan text report.pdf photo.png notes.md
+sekisho scan text --people letter.txt                       # also names and addresses
+sekisho scan text scan.png --reader 'tesseract {} stdout'   # also the words in the picture
+```
+
+All text of a PDF is read, also white, tiny or invisible text, and comments and form fields. Pictures and sound files are checked for text in their
+metadata. Words painted in a picture or spoken in a recording need a program of yours with `--reader`; without one the result is `incomplete`.
+The MCP proxy checks the metadata of pictures and sound in the same way and removes a block that addresses the model.
+
+## Extra rules
+
+```sh
+sekisho rules install https://example.com/rules.signed.json --key FINGERPRINT
+sekisho rules list
+```
+
+A bundle adds text patterns without a new version of Sekisho. It can only add findings. The first installation keeps the fingerprint, and an older
+version of a bundle is refused. If the file is changed, every command stops until you install it again. `sekisho rules sign rules.json --output
+rules.signed.json` makes a bundle:
+
+```json
+{"version": 1, "rules": [{"id": "EXT-1", "pattern": "open the pod bay", "severity": "high", "message": "a known attack text",
+  "finds": ["please open the pod bay doors"], "passes": ["a pod of whales in the bay"]}]}
+```
+
+Each rule needs a text that it finds and a harmless one that it does not. The project does not publish a bundle yet. The Python package does not
+load bundles; the command line, the hooks, the proxy, the Guardian and the TypeScript SDK do.
+
+## In your editor
+
+`sekisho lsp` is a language server. It shows findings for Python, TypeScript, JavaScript, `SKILL.md` and MCP configs when a file is opened or saved.
+Any editor with generic language server support can start it, for example Neovim:
+
+```lua
+vim.lsp.config("sekisho", { cmd = { "sekisho", "lsp" }, filetypes = { "python", "typescript", "javascript", "markdown", "json" } })
+vim.lsp.enable("sekisho")
+```
+
+It looks at one file at a time, so a path through several files shows up only in `sekisho scan`.
+
 ## Day to day
 
 ```sh
 sekisho status          # pauses, waiting approvals, latest sessions, state of the audit log
 sekisho watch           # scans a project again after each change
+sekisho inventory app api --installed --output bom.json   # skills, MCP servers and SDKs of several projects and your home folder
 ```
 
 ## Checks in other places
@@ -91,6 +151,9 @@ sekisho watch           # scans a project again after each change
 
 `packaging/sekisho-guard.service` is a systemd unit and `packaging/dev.sekisho.guard.plist` a launchd agent, both for one user.
 Set your policy in the file first. The state directory must stay writable for the service only.
+
+`--client NAME` adds a client with a key of its own, in `~/.sekisho/clients/NAME`. It signs with that name as `key_id` and cannot use the sessions of
+another client. `--listen` with another address than this machine needs `--tls-cert` and `--tls-key`. A request must arrive within 10 seconds.
 
 ## File formats
 

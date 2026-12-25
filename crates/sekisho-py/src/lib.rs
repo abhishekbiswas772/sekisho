@@ -128,11 +128,14 @@ impl Guard {
     }
 }
 
-/// Signals for one text, as a list of dicts.
+/// Signals for one text, as a list of dicts. `people` adds names and postal addresses, which are guesses.
 #[pyfunction]
-#[pyo3(signature = (text, channel="tool_result"))]
-fn scan<'py>(py: Python<'py>, text: &str, channel: &str) -> PyResult<Bound<'py, PyAny>> {
-    let signals = sense::scan(text, self::channel(channel)?);
+#[pyo3(signature = (text, channel="tool_result", *, people=false))]
+fn scan<'py>(py: Python<'py>, text: &str, channel: &str, people: bool) -> PyResult<Bound<'py, PyAny>> {
+    let mut signals = sense::scan(text, self::channel(channel)?);
+    if people {
+        signals.extend(sense::find_people(text));
+    }
     to_py(py, &serde_json::to_value(signals).map_err(bad)?)
 }
 

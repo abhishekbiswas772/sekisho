@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Moving from 0.3 · Sekisho</title>
+<meta name="description" content="What changes when you update Sekisho from version 0.3.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/migration.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Moving from 0.3</h1>
+<p>What to check when you update from version 0.3.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="commands.html">Commands</a><a href="migration.html" aria-current="page">Migration</a><a href="hindi.html">हिंदी</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<p>Most things keep working without a change: policies, lockfiles, pins, approvals, the state directory and the audit log. These need a look:</p>
+<ul><li><strong>Signed policies.</strong> Version 0.3 cannot read a policy that a newer version signs. Update every machine before you publish a newly signed policy. Policies that 0.3 signed still load.</li><li><strong>New policy keys.</strong> <code>classifier</code> is unknown to 0.3, which refuses a policy with a key that it does not know.</li><li><strong>More personal data is recognised:</strong> US Social Security numbers, UK National Insurance numbers and health identifiers. Under <code>default: redact</code> they are now redacted, and under <code>default: block</code> they are refused. Name a type with <code>allow</code> to keep the old behaviour.</li><li><strong>More addresses are recognised</strong> if your policy turns <code>postal_address</code> on.</li><li><strong>More code is reported.</strong> Arguments of low-level MCP server handlers and MCP resources count as model output. A pipeline can fail on code that passed before; review it, or record it in a baseline.</li><li><strong>Guardian.</strong> A request must arrive within 10 seconds. A request body needs a <code>Content-Length</code>. Each answer closes its connection.</li><li><strong>MCP proxy.</strong> A picture or a sound whose metadata addresses the model is removed.</li></ul>
+<p>To go back: <code>sekisho update --rollback</code>. The state directory of a newer version can be read by 0.3, apart from what is listed here.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

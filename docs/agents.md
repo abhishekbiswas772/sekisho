@@ -89,7 +89,10 @@ Written on 2026-12-23 from the official documentation of that day:
 - **OpenCode** was run live, version 2.4.4 on macOS, with a scripted stand-in for the model: a harmless command and a write passed, a read of a private key
   and a write to `CLAUDE.md` were refused, a poisoned output was replaced, a tool called from Code Mode was checked, and nothing ran when the hook failed.
   The terminal interface was not tried.
-- **Codex, Cursor and Gemini CLI** were tested only against example events written from the documentation, not in the live tool. After you install the
+- **Cursor** was run live once on macOS on 2026-12-24. Ordinary reads, writes and web requests passed, a read of a private key and an edit of `CLAUDE.md`
+  were refused, and a question reached the person and could be approved. Not tried: a rejected question, MCP tools, a poisoned output, and a hook that
+  crashes or hangs.
+- **Codex and Gemini CLI** were tested only against example events written from the documentation, not in the live tool. After you install the
   hook, ask the agent to run `cat ~/.ssh/none` and check that it is refused or that you are asked.
 
 ## `sekisho init`
