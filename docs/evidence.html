@@ -7,7 +7,7 @@
 <!-- Generated from docs/evidence.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
 <header class="hero short"><h1>Evidence, signed policies and inventory</h1>
 <p>Signed audit export, signed policies, memory writes and an inventory.</p></header>
-<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html" aria-current="page">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html" aria-current="page">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
 <main class="doc">
 <section>
 <h2 id="export-the-audit-log">Export the audit log</h2>
@@ -23,13 +23,29 @@ sekisho audit export --session ID --output log.json    # one session</code></pre
 <ul><li>That the log is complete. Whoever holds the state directory can leave out a session, or put back an old copy of the whole database.</li><li>The time. It comes from the clock of the exporting machine.</li><li>That the log is true, if the exporting account was taken over. That account can read the key.</li></ul>
 </section>
 <section>
+<h2 id="reports-for-a-review">Reports for a review</h2>
+<pre><code class="language-sh">sekisho audit report log.json --framework eu-ai-act --key FINGERPRINT --output report.md</code></pre>
+<p><code>--framework</code> is <code>dpdp</code>, <code>rbi</code>, <code>eu-ai-act</code> or <code>owasp</code>. The report counts decisions, answers of people, reasons and tools, and puts them next to topics of that text, together with what the log does not show. It is a list of facts for someone who knows the text. It is not legal advice and never says that a rule is met.</p>
+</section>
+<section>
+<h2 id="send-the-log-to-other-systems">Send the log to other systems</h2>
+<pre><code class="language-sh">sekisho audit show --format otel &gt; logs.json     # OTLP JSON, for an OpenTelemetry collector
+sekisho audit show --format ocsf &gt; events.jsonl  # OCSF API Activity events, one per line</code></pre>
+<p>Sekisho sends nothing itself. These formats are not signed; use <code>audit export</code> as evidence.</p>
+</section>
+<section>
 <h2 id="signed-policies">Signed policies</h2>
 <pre><code class="language-sh">sekisho policy sign policy.yaml --output policy.signed.json
 export SEKISHO_POLICY_KEY=FINGERPRINT
 sekisho guard --policy policy.signed.json</code></pre>
 <p><code>SEKISHO_POLICY_KEY</code> works for every command that takes a policy, for the hook and for the Python SDK. While it is set, a policy file must carry a signature by that key; an unsigned file is refused. Built-in policies are part of the program and still load. A wrong key, a changed file or a missing variable is an error, and nothing starts.</p>
 <p>A relative <code>root</code> starts at the folder of the signed file. Keep it where the original would be, or use absolute paths.</p>
-<ul><li>Sign on another machine or account than the one the agent runs on. An agent running as your user can read the key and sign its own policy. <code>coding-agent</code> asks before <code>sekisho policy sign</code>, but that is a pattern, not a boundary.</li><li>An agent that can change the environment of the guard can also change <code>SEKISHO_POLICY_KEY</code>. For the Claude Code hook, set it where the agent cannot write.</li><li>An older policy signed by the same key still loads. There is no expiry and no revocation; use a new key to rule out old files.</li><li>Nothing is downloaded. Bringing the file to a machine is up to you.</li></ul>
+<ul><li>Sign on another machine or account than the one the agent runs on. An agent running as your user can read the key and sign its own policy. <code>coding-agent</code> asks before <code>sekisho policy sign</code>, but that is a pattern, not a boundary.</li><li>An agent that can change the environment of the guard can also change <code>SEKISHO_POLICY_KEY</code>. For the Claude Code hook, set it where the agent cannot write.</li><li>An older policy signed by the same key still loads if someone puts the file back by hand. Give each policy a last day to limit that.</li></ul>
+<h3 id="expiry-new-keys-updates-and-going-back">Expiry, new keys, updates and going back</h3>
+<pre><code class="language-sh">sekisho policy sign policy.yaml --output policy.signed.json --expires 2027-06-30
+sekisho policy pull https://example.com/policy.signed.json --output policy.signed.json
+sekisho policy rollback policy.signed.json</code></pre>
+<ul><li><strong>Expiry.</strong> After its last day (UTC) a policy no longer loads, so everything that uses it is refused. Sign a new one in time.</li><li><strong>Replacing a key.</strong> <code>SEKISHO_POLICY_KEY</code> takes several fingerprints with commas between them. Add the new key, sign again, then remove the old one.</li><li><strong>Revoking.</strong> Remove the fingerprint. Every policy signed by that key stops loading. A single policy cannot be revoked before its last day.</li><li><strong>Pull</strong> works only over <code>https</code>, needs <code>SEKISHO_POLICY_KEY</code>, and takes only a policy that was signed later than the one you have. Nothing pulls by itself; use cron or your device management.</li><li><strong>Rollback</strong> swaps the policy with the one before the last pull. Both must still be valid.</li></ul>
 </section>
 <section>
 <h2 id="inventory">Inventory</h2>

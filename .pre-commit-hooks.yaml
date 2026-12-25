@@ -1,0 +1,6 @@
+- id: sekisho
+  name: sekisho scan
+  description: Scan agent skills, MCP configs and LLM code. Needs the sekisho binary in PATH.
+  entry: sekisho scan all . --no-report
+  language: system
+  pass_filenames: false
