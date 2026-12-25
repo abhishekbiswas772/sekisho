@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use sekisho_core::finding::safe;
 use sekisho_guard::{Guard, Policy, signed};
+use sekisho_p2x::{Skips, left_out};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,31 @@ pub fn status(guard: &Guard) -> Result<i32> {
     let problems = guard.verify_audit()?;
     println!("audit log: {}", if problems.is_empty() { "intact".into() } else { format!("{} problems; run `sekisho audit verify`", problems.len()) });
     Ok(i32::from(!problems.is_empty()))
+}
+
+/// Size and time of every file that a scan reads by default.
+fn state_of(root: &Path) -> Vec<(PathBuf, u64, Option<std::time::SystemTime>)> {
+    let entries = walkdir::WalkDir::new(root).sort_by_file_name().into_iter();
+    let entries = entries.filter_entry(|e| e.depth() == 0 || e.file_name() != ".git" && !(e.file_type().is_dir() && left_out(e.path(), Skips::Default)));
+    let files = entries.flatten().filter(|e| e.file_type().is_file());
+    files.filter_map(|e| e.metadata().ok().map(|m| (e.path().to_path_buf(), m.len(), m.modified().ok()))).collect()
+}
+
+/// shortcut: looks at the whole tree every two seconds, use file events if that is too slow for a large project
+pub fn watch(root: &Path) -> Result<i32> {
+    ensure!(root.is_dir(), "{} is not a folder", root.display());
+    let exe = std::env::current_exe()?;
+    let mut seen = None;
+    loop {
+        let now = state_of(root);
+        if seen.as_ref() != Some(&now) {
+            // --no-report, because a report in the project would be the next change.
+            std::process::Command::new(&exe).args(["scan", "all", "--no-report", "--"]).arg(root).status()?;
+            println!("watching {}", root.display());
+            seen = Some(now);
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
 }
 
 fn previous(file: &Path) -> PathBuf {
