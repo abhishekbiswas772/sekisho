@@ -446,13 +446,19 @@ pub struct Policy {
     pub(crate) limits: Limits,
 }
 
-const BUILT_IN: [(&str, &str); 5] = [
+const BUILT_IN: [(&str, &str); 8] = [
     ("starter", include_str!("../policies/starter.yaml")),
     ("coding-agent", include_str!("../policies/coding-agent.yaml")),
+    (UNTRUSTED, include_str!("../policies/coding-agent.yaml")),
+    ("bfsi-starter", include_str!("../policies/bfsi-starter.yaml")),
+    ("healthcare", include_str!("../policies/healthcare.yaml")),
     ("support-agent", include_str!("../policies/support-agent.yaml")),
     ("data-analyst", include_str!("../policies/data-analyst.yaml")),
     ("mcp-client", include_str!("../policies/mcp-client.yaml")),
 ];
+
+/// `coding-agent`, but what it reads from local files counts as written by someone else.
+const UNTRUSTED: &str = "coding-agent-untrusted";
 
 enum Refusal {
     Deny(String),
@@ -486,12 +492,17 @@ impl Policy {
         // With a key set, the content of the file must not be able to choose that it needs no signature.
         let text = if built_in.is_none() && (key.is_some() || source.ends_with(".signed.json")) {
             let key = key.ok_or_else(|| failed(&format!("it is signed; set {POLICY_KEY} to the fingerprint of the key you trust")))?;
-            let signed = signed::open("policy", &text, Some(key)).map_err(|e| failed(&e))?;
-            signed.content.as_str().ok_or_else(|| failed(&"the signed content is not text"))?.to_string()
+            signed::open_policy(&text, key).map_err(|e| failed(&e))?.0
         } else {
             text
         };
         let mut policy = Self::from_yaml(&text, base).map_err(|e| failed(&e))?;
+        if source == UNTRUSTED {
+            for tool in policy.tools.iter_mut().filter(|t| ["Bash", "Read", "Grep"].contains(&t.name.as_str())) {
+                tool.output = Output::Untrusted;
+            }
+            policy.version = sha256_hex(&serde_json::json!([UNTRUSTED, policy.version]))[..16].to_string();
+        }
         if built_in.is_none() {
             policy.protect(Path::new(source));
         }

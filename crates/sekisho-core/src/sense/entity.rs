@@ -47,6 +47,12 @@ static PAN_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\bpan\b|पै�
 static IFSC_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\bifsc\b|आईएफएससी"));
 static VOTER_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)voter|\bepic\b|election|मतदाता|वोटर"));
 static PASSPORT_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)passport|पासपोर्ट"));
+static SSN_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\bssn\b|social security"));
+static NINO_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)national insurance|\bnino\b|\bni (?:number|no)\b"));
+static NHS_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\bnhs\b"));
+static ABHA_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\babha\b|health id|आभा"));
+static MEDICARE_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)medicare|\bmbi\b"));
+static RECORD_ID_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?:\bmrn\b|medical record(?: (?:number|no\.?))?)[ :#-]{0,4}(?:is )?$"));
 static UPI_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\bupi\b|\bvpa\b|\bg ?pay\b|phonepe|paytm|bhim|यूपीआई"));
 
 const BANKS: &str = "SBIN HDFC ICIC UTIB PUNB KKBK YESB IDIB BARB CNRB UBIN IOBA BKID MAHB CBIN UCBA PSIB IDFB INDB FDRL SIBL KVBL CIUB RATN BDBL \
@@ -184,6 +190,24 @@ fn iban(hit: &Hit) -> Option<usize> {
     }
 }
 
+fn ssn(hit: &Hit) -> Option<usize> {
+    let ds = digits(hit.value());
+    let number = |part: &[u32]| part.iter().fold(0, |a, d| a * 10 + d);
+    let issued = !matches!(number(&ds[..3]), 0 | 666 | 900..) && number(&ds[3..5]) > 0 && number(&ds[5..]) > 0;
+    hit.keep(issued && hit.near(&SSN_WORD))
+}
+
+fn nino(hit: &Hit) -> Option<usize> {
+    let prefix = hit.value()[..2].to_ascii_uppercase();
+    hit.keep(!matches!(prefix.as_str(), "BG" | "GB" | "NK" | "KN" | "TN" | "NT" | "ZZ") && hit.near(&NINO_WORD))
+}
+
+fn nhs(hit: &Hit) -> Option<usize> {
+    let ds = digits(hit.value());
+    let total: u32 = ds.iter().take(9).zip((2..=10).rev()).map(|(d, weight)| d * weight).sum();
+    hit.keep((11 - total % 11) % 11 == ds[9] && hit.near(&NHS_WORD))
+}
+
 fn entropy(text: &str) -> f64 {
     let mut counts = BTreeMap::new();
     let mut total = 0.0;
@@ -280,6 +304,14 @@ static RECOGNIZERS: LazyLock<Vec<Recognizer>> = LazyLock::new(|| {
         ),
         one(Gstin, true, r"(?i)[0-9]{2}[a-z]{5}[0-9]{4}[a-z][1-9a-z]z[0-9a-z]", gstin),
         one(Iban, true, r"[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?", iban),
+        one(HealthId, true, r"\d{2}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}", |h| h.keep(h.near(&ABHA_WORD))),
+        one(HealthId, true, r"\d{3}[ -]?\d{3}[ -]?\d{4}", nhs),
+        one(HealthId, true, r"[1-9][AC-HJKMNP-RT-Y][AC-HJKMNP-RT-Y0-9]\d-?[AC-HJKMNP-RT-Y][AC-HJKMNP-RT-Y0-9]\d-?[AC-HJKMNP-RT-Y]{2}\d{2}", |h| {
+            h.keep(h.near(&MEDICARE_WORD))
+        }),
+        one(HealthId, true, r"\d{6,10}", |h| h.keep(RECORD_ID_WORD.is_match(h.before()))),
+        one(UsSsn, true, r"\d{3}[ -]?\d{2}[ -]?\d{4}", ssn),
+        one(UkNino, true, r"(?i)[a-ceghj-pr-tw-z][a-ceghj-npr-tw-z] ?\d{2} ?\d{2} ?\d{2} ?[a-d]", nino),
         one(PaymentCard, true, r"[2-68२-६८]\d{3}(?:[ -]?\d){9,15}", card),
         one(Aadhaar, true, r"\d{4}[ -]?\d{4}[ -]?\d{4}", aadhaar),
         one(Pan, true, r"(?i)[a-z]{3}[abcfghjlpt][a-z][0-9]{4}[a-z]", |h| h.keep(!h.value().bytes().any(|b| b.is_ascii_lowercase()) || h.near(&PAN_WORD))),

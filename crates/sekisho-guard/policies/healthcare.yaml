@@ -1,0 +1,24 @@
+# For an agent that works with patient records. Copy it and edit the tools; the names are examples.
+# It is a starting point for a privacy review, not proof that a law is met.
+version: 1
+memory_write: ask
+unknown_tool: deny
+trifecta: deny               # untrusted content + patient data + an outside effect
+max_steps: 80                # tool calls per session
+max_repeats: 3               # the same call in a row
+on_limit: ask
+data: {default: block, person_name: block, postal_address: block}
+tools:
+  - {name: guideline.search, side_effect: read, action: allow, output: internal, args: {query: {type: text, required: true}}}
+  - {name: patient.summary, side_effect: read, action: allow, output: internal, data_classes: [health, pii], max_calls: 5,
+     args: {patient: {type: regex, pattern: "P-[0-9]{4,10}"}}}
+  - {name: appointment.list, side_effect: read, action: allow, output: internal, data_classes: [health],
+     args: {patient: {type: regex, pattern: "P-[0-9]{4,10}"}}}
+  - {name: letter.read, side_effect: read, action: allow, data_classes: [health], args: {letter: {type: regex, pattern: "L-[0-9]{1,10}"}}}
+  - {name: note.draft, side_effect: write, action: ask, allow_data: [person_name, health_id],
+     args: {patient: {type: regex, pattern: "P-[0-9]{4,10}"}, text: {type: text, required: true}}}
+  # The tool looks up the address from the patient, so the model cannot choose who gets the text.
+  - {name: patient.message, side_effect: external_comm, action: ask,
+     args: {patient: {type: regex, pattern: "P-[0-9]{4,10}"}, text: {type: text, required: true}}}
+  - {name: "prescription.*", side_effect: write, action: deny}
+  - {name: record.export, side_effect: external_comm, action: deny}

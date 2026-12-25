@@ -65,6 +65,41 @@ pub fn open(kind: &str, text: &str, trusted: Option<&str>) -> Result<Signed, Str
     if valid { Ok(signed) } else { Err("the signature is not valid: the file was changed after it was signed".into()) }
 }
 
+/// The text of a signed policy and when it was signed (empty for a file of version 0.3). `keys` holds one trusted
+/// fingerprint, or several with commas between them while a key is being replaced. A policy past its last day is refused.
+pub fn open_policy(text: &str, keys: &str) -> Result<(String, String), String> {
+    let mut last = Err("no trusted key is given".to_string());
+    for key in keys.split(',') {
+        last = open("policy", text, Some(key));
+        if last.is_ok() {
+            break;
+        }
+    }
+    let content = last?.content;
+    if let Some(policy) = content.as_str() {
+        return Ok((policy.into(), String::new()));
+    }
+    let (Some(policy), Some(signed_at)) = (content["policy"].as_str(), content["signed_at"].as_str()) else {
+        return Err("the signed content is not a policy".into());
+    };
+    match &content["expires"] {
+        Value::Null => {}
+        // Both dates are YYYY-MM-DD, so text order is date order.
+        Value::String(day) if time::OffsetDateTime::now_utc().date().to_string() <= *day => {}
+        day => return Err(format!("it expired on {day}; get a newly signed one")),
+    }
+    Ok((policy.into(), signed_at.into()))
+}
+
+/// `expires` is the last day on which the policy loads, as YYYY-MM-DD.
+pub fn sign_policy(text: &str, expires: Option<&str>, state_dir: &Path) -> Result<Signed, GuardError> {
+    let mut content = json!({"policy": text, "signed_at": crate::guard::timestamp()?});
+    if let Some(day) = expires {
+        content["expires"] = day.into();
+    }
+    sign("policy", content, state_dir)
+}
+
 fn message(kind: &str, content: &Value) -> String {
     jcs(&json!({"format": FORMAT, "kind": kind, "content": content}))
 }
@@ -88,6 +123,25 @@ mod tests {
     use super::*;
     use crate::policy::{Policy, State};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_policy_expires_and_keys_can_be_replaced() {
+        let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let text = |s: &Signed| serde_json::to_string(s).unwrap();
+        let first = sign_policy("version: 1", None, old.path()).unwrap();
+        let second = sign_policy("version: 1", Some("2999-01-01"), new.path()).unwrap();
+        let both = format!("{},{}", first.key_fingerprint, second.key_fingerprint);
+        for signed in [&first, &second] {
+            assert_eq!(open_policy(&text(signed), &both).unwrap().0, "version: 1");
+        }
+        assert!(open_policy(&text(&first), &second.key_fingerprint).is_err(), "a key that is taken off the list no longer counts");
+        assert!(open_policy(&text(&first), "").is_err());
+        let ended = sign_policy("version: 1", Some("2020-01-01"), old.path()).unwrap();
+        assert!(open_policy(&text(&ended), &both).unwrap_err().contains("expired"));
+        let odd = sign("policy", json!({"policy": "version: 1", "signed_at": "x", "expires": 5}), old.path()).unwrap();
+        assert!(open_policy(&text(&odd), &both).is_err(), "a date that is not text does not mean forever");
+        assert_eq!(open_policy(&text(&sign("policy", json!("version: 1"), old.path()).unwrap()), &both).unwrap().0, "version: 1", "files of 0.3 still load");
+    }
 
     #[test]
     fn only_the_signed_content_and_key_pass() {
