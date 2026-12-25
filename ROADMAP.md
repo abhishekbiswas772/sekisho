@@ -13,7 +13,7 @@ Not built yet. The order is a guess; an issue with a real use case moves an item
 **Then: wider coverage**
 
 - Tests of the sandbox against deliberate escapes, and on more Linux systems
-- A TypeScript SDK with safe sinks, and adapters for common agent frameworks in TypeScript and Python
+- The TypeScript SDK on npm
 - Inventory, policy and benchmark results in the evidence report, and MITRE ATLAS
 - Signed rule updates
 - A scan of MCP server code

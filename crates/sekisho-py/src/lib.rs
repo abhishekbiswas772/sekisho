@@ -92,7 +92,9 @@ impl Guard {
     fn authorize<'py>(&self, py: Python<'py>, session: &str, tool: &str, args: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let args = arguments(args)?;
         let d = py.detach(|| self.inner.authorize(session, tool, &args, true, None)).map_err(bad)?;
-        decision(py, &d)
+        let out = decision(py, &d)?;
+        out.set_item("trusted_output", matches!(self.inner.policy().tool(tool).output, Output::Internal))?;
+        Ok(out)
     }
 
     /// Authorize, run fn(**checked_args), and return the screened result.
