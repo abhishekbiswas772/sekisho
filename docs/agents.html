@@ -21,7 +21,11 @@ sekisho hook --agent opencode --print-settings &gt; ~/.config/opencode/plugins/s
 <h3 id="when-a-person-must-decide">When a person must decide</h3>
 <p>Only Claude Code, and Cursor for shell commands and MCP tools, can show a question from a hook. Everywhere else an <code>ask</code> becomes a refusal. The reason names a command:</p>
 <pre><code class="language-sh">sekisho approvals resolve 1f2e3d4c5b6a7988</code></pre>
-<p>Run it in your own terminal, check the action, and tell the agent to repeat the call. One approval covers one exact call and expires after the <code>approval_ttl_seconds</code> of the policy, 5 minutes by default. If the policy would change the input, the call is refused, because the changed input would go through without a question.</p>
+<p>Run it in your own terminal, check the action, and tell the agent to repeat the call. One approval covers one exact call and expires after the <code>approval_ttl_seconds</code> of the policy, 5 minutes by default.</p>
+<p>To avoid copying the ID each time, keep the inbox open in a terminal:</p>
+<pre><code class="language-sh">sekisho inbox</code></pre>
+<p>It shows each new request with the exact action, rings the bell and sends a notification (macOS, or <code>notify-send</code> on Linux). Type the ID to approve once or <code>r</code> to reject, then tell the agent to repeat the call. Use the same <code>--state</code> as the hook if you changed it. The notification never contains the action. There is no web page for this: an agent that runs as your user could open it and approve itself.</p>
+<p>If the policy would change the input, the call is refused, because the changed input would go through without a question.</p>
 <h3 id="what-each-agent-can-do">What each agent can do</h3>
 <div class="table-wrap"><table><thead><tr><th></th><th>Codex</th><th>Cursor</th><th>Gemini CLI</th><th>OpenCode</th></tr></thead><tbody><tr><td>Block a call before it runs</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td></tr><tr><td>Ask a person in the agent</td><td>no</td><td>shell and MCP only</td><td>no</td><td>not used</td></tr><tr><td>Replace a bad output</td><td>yes</td><td>MCP tools only</td><td>yes</td><td>yes</td></tr><tr><td>Block if the hook crashes or times out</td><td>yes, with <code>onFailure</code></td><td>yes, with <code>failClosed</code></td><td><strong>no</strong></td><td>yes</td></tr><tr><td>Note about hidden characters in a prompt</td><td>yes</td><td>no</td><td>yes</td><td>yes</td></tr></tbody></table></div>
 <p>Gaps to know:</p>

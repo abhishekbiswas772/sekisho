@@ -127,6 +127,23 @@ fn poisoned_output_is_replaced_where_the_agent_allows_it() {
 }
 
 #[test]
+fn cursor_does_not_get_a_warning_about_a_refusal_by_sekisho() {
+    let dir = tempfile::tempdir().unwrap();
+    let read = run(dir.path(), "cursor", json!({"hook_event_name": "beforeReadFile", "file_path": "/h/id_rsa", "content": "x"}));
+    let refusal = format!(
+        "File read was blocked by a hook: {}\n\nAgent note: Do not suggest workarounds to the blocked tool.", // the note is Cursor's, seen in 3.34.23
+        read["user_message"].as_str().unwrap()
+    );
+    let failure = |kind: &str, text: &str| {
+        run(dir.path(), "cursor", json!({"hook_event_name": "postToolUseFailure", "tool_name": "Read", "failure_type": kind, "error_message": text}))
+    };
+    assert_eq!(failure("permission_denied", &refusal), json!({}));
+    // A tool can imitate the text, but not the kind of failure, which Cursor sets.
+    assert!(failure("error", &format!("Sekisho: {POISON}"))["additional_context"].is_string());
+    assert!(failure("permission_denied", POISON)["additional_context"].is_string());
+}
+
+#[test]
 fn a_broken_event_blocks_and_an_unreadable_output_is_withheld() {
     let dir = tempfile::tempdir().unwrap();
     for (agent, event) in

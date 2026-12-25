@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `sekisho inbox`: a terminal window that shows each approval request with a notification and takes your answer. For agents that cannot ask by themselves.
+- Cursor: a refusal by Sekisho no longer comes back with a warning that it is an injection.
+
 ## 0.3.0
 
 - Hooks for Codex, Cursor, Gemini CLI and OpenCode: `sekisho hook --agent NAME`. Only OpenCode was tested in the live tool.
