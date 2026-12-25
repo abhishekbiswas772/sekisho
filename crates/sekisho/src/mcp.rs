@@ -444,8 +444,24 @@ impl Proxy {
                 media.push((format!("/result/contents/{i}/blob"), item["blob"].take()));
             }
         }
-        if !media.is_empty() {
-            log(&format!("{} media blocks were not inspected", media.len()));
+        // Their metadata is text, though, and a model may be shown it.
+        let (mut blind, mut poisoned) = (0, HashSet::new());
+        for (path, data) in &media {
+            use base64::Engine;
+            let bytes = data.as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok());
+            let Some(found) = bytes.and_then(|b| crate::media::read(&b)) else {
+                blind += 1;
+                continue;
+            };
+            let texts: Vec<_> = found.texts.into_iter().map(|(_, text)| text).collect();
+            if !texts.is_empty() && self.guard.inspect(&self.session, &json!(texts), Channel::ToolResult, trusted, None)?.disposition == Disposition::Deny {
+                log("removed a media block: its metadata holds instructions for a model");
+                poisoned.insert(path.clone());
+            }
+            blind += usize::from(found.gap.is_some());
+        }
+        if blind > 0 {
+            log(&format!("{blind} media blocks were passed on without a look at the picture or sound itself"));
         }
         let mut body = message.clone();
         if let Some(fields) = body.as_object_mut() {
@@ -460,7 +476,7 @@ impl Proxy {
         }
         for (path, data) in media {
             if let Some(slot) = message.pointer_mut(&path) {
-                *slot = data;
+                *slot = if poisoned.contains(&path) { json!("") } else { data };
             }
         }
         Ok(message)
