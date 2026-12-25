@@ -13,6 +13,7 @@ mod text;
 
 use crate::Severity;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 pub const MAX_CHARS: usize = 1_000_000;
 
@@ -110,7 +111,7 @@ impl Entity {
 pub struct Signal {
     pub rule: &'static str,
     /// hidden_text, override, persona, secrecy, prompt_leak, exfiltration, addressed_to_model, new_task,
-    /// tool_coercion, role_spoof, exfil_markup, terminal_escape, incomplete, secret, pii
+    /// tool_coercion, role_spoof, exfil_markup, terminal_escape, extra_rule, incomplete, secret, pii
     pub category: &'static str,
     pub severity: Severity,
     pub message: String,
@@ -130,6 +131,30 @@ fn threat(rule: &'static str, category: &'static str, severity: Severity, messag
     Signal { rule, category, severity, message: message.into(), span, entity: None }
 }
 
+/// A pattern that was added to the built-in ones.
+pub struct ExtraRule {
+    pub id: &'static str,
+    pub pattern: regex::Regex,
+    pub severity: Severity,
+    pub message: String,
+}
+
+static EXTRA: OnceLock<Vec<ExtraRule>> = OnceLock::new();
+
+/// For the rest of the program's run. Only the first call counts.
+pub fn add_rules(rules: Vec<ExtraRule>) {
+    let _ = EXTRA.set(rules);
+}
+
+fn extra_signals(text: &str, rules: &[ExtraRule]) -> Vec<Signal> {
+    let plain = if rules.is_empty() { String::new() } else { normalize(text) };
+    let hit = |r: &ExtraRule| {
+        let span = r.pattern.find(text).map(|m| (m.start(), m.end()));
+        (span.is_some() || r.pattern.is_match(&plain)).then(|| threat(r.id, "extra_rule", r.severity, r.message.clone(), span))
+    };
+    rules.iter().filter_map(hit).collect()
+}
+
 /// Every signal for one text. Text over MAX_CHARS yields an `incomplete` signal, never silence.
 pub fn scan(text: &str, channel: Channel) -> Vec<Signal> {
     let mut out = Vec::new();
@@ -143,6 +168,9 @@ pub fn scan(text: &str, channel: Channel) -> Vec<Signal> {
     out.extend(phrase::signals(text, channel));
     out.extend(markup::signals(text));
     out.extend(text::terminal_signals(text));
+    if channel.untrusted() {
+        out.extend(extra_signals(text, EXTRA.get().map_or(&[], Vec::as_slice)));
+    }
     out.extend(find_entities(text));
     out
 }

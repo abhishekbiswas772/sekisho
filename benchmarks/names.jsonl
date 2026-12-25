@@ -64,3 +64,15 @@
 {"text": "commit 482913 in block A of the main loop", "entities": []}
 {"text": "let layout = 640480; // Main Block", "entities": []}
 {"text": "Meet at 12 Downing Street tomorrow", "entities": []}
+{"text": "Post to 14 Maple Grove, Leeds LS6 2AB by Friday", "entities": ["postal_address"]}
+{"text": "Office: 10 Kings Road, London SW1A 2AA", "entities": ["postal_address"]}
+{"text": "Deliver to 250 Elgin Street, Ottawa, ON K1P 5E6", "entities": ["postal_address"]}
+{"text": "12 George Street, Sydney NSW 2000", "entities": ["postal_address"]}
+{"text": "4 Merrion Square, Dublin D02 X285", "entities": ["postal_address"]}
+{"text": "Lieferung an Goethestraße 12, 60313 Frankfurt", "entities": ["postal_address"]}
+{"text": "Livrer au 8 rue des Lilas, 75011 Paris", "entities": ["postal_address"]}
+{"text": "Part SW1 2AB fits the 10 mm bolt", "entities": []}
+{"text": "Error E12 4AB in module M5V 3L9", "entities": []}
+{"text": "The WA 2000 rifle is in the game", "entities": []}
+{"text": "Road 12 has 60313 cars a day", "entities": []}
+{"text": "La rue est longue de 75011 pas", "entities": []}

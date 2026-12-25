@@ -12,10 +12,13 @@ mod init;
 mod inventory;
 mod jail;
 mod limit;
+mod lsp;
 mod mcp;
+mod media;
 mod ops;
 mod remote;
 mod report;
+mod rules;
 mod stdio;
 mod triage;
 mod update;
@@ -239,11 +242,19 @@ enum Command {
     /// List agent skills, MCP servers and LLM SDKs as a CycloneDX 1.6 file. Nothing is started or fetched. Exits 3 if a part could not be read
     Inventory {
         #[arg(default_value = ".")]
-        path: PathBuf,
+        paths: Vec<PathBuf>,
+        /// Also what agents load from your home folder in every project
+        #[arg(long)]
+        installed: bool,
         /// Write the list to a file
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    /// Findings as diagnostics in an editor, over the Language Server Protocol
+    Lsp,
+    /// Signed text rules that arrive without a new version of Sekisho. They can only add findings
+    #[command(subcommand)]
+    Rules(RulesCommand),
     /// Replace this binary with the latest release from GitHub. Policies, approvals and the audit log stay as they are
     Update {
         /// Only say whether a newer release exists
@@ -328,6 +339,26 @@ enum Scan {
     },
     /// The skills, plugins and MCP configs in your home directory that agents load in every project
     Installed {
+        #[command(flatten)]
+        report: Report,
+    },
+    /// Text files, pictures, sound files and PDFs: hidden instructions and personal data. `-` is stdin
+    Text {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Also names and postal addresses, which are guesses
+        #[arg(long)]
+        people: bool,
+        /// A program that prints the words of a picture or a recording, such as 'tesseract {} stdout'. {} is the file
+        #[arg(long, value_name = "COMMAND")]
+        reader: Option<String>,
+        #[command(flatten)]
+        report: Report,
+    },
+    /// The source code of MCP servers: what model-written arguments can reach, and what the code does on its own
+    Server {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
         #[command(flatten)]
         report: Report,
     },
@@ -506,9 +537,33 @@ enum AuditCommand {
         /// Fingerprint of the key you expect
         #[arg(long, value_name = "FINGERPRINT")]
         key: Option<String>,
+        #[command(flatten)]
+        extras: report::Extras,
         #[arg(long)]
         output: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum RulesCommand {
+    /// Check and sign a bundle with the key in the state directory
+    Sign {
+        file: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
+    /// Install a signed bundle, or a newer version of it
+    Install {
+        /// A file or an https:// address
+        source: String,
+        /// Fingerprint of the publisher's key. Kept, so later versions do not need it
+        #[arg(long, value_name = "FINGERPRINT")]
+        key: Option<String>,
+    },
+    List,
+    Remove,
 }
 
 #[derive(Args)]
@@ -836,6 +891,9 @@ fn display(action: &Value) -> Result<String> {
 }
 
 fn run(command: Command) -> Result<i32> {
+    if !matches!(command, Command::Rules(_)) {
+        rules::load()?;
+    }
     match command {
         Command::Scan(Scan::All { path, require_lock, no_skip, no_report, baseline, report }) => {
             scan_all(&path, require_lock, skips(no_skip), !no_report, &baseline, &report)
@@ -853,6 +911,31 @@ fn run(command: Command) -> Result<i32> {
         }
         Command::Scan(Scan::Mcp { paths, report }) => {
             let findings: Vec<_> = paths.iter().flat_map(|p| mcp::scan_config(p)).collect();
+            report.emit(&findings, json!({}))
+        }
+        Command::Scan(Scan::Text { paths, people, reader, report }) => {
+            let mut findings = Vec::new();
+            for path in &paths {
+                findings.extend(media::scan_file(path, people, reader.as_deref())?);
+            }
+            report.emit(&findings, json!({}))
+        }
+        Command::Scan(Scan::Server { paths, report }) => {
+            let mut findings = Vec::new();
+            for path in &paths {
+                ensure!(path.is_dir(), "{} is not a directory", path.display());
+                let mut code = sekisho_p2x::scan_path(path);
+                code.extend(sekisho_p2x_js::scan_path(path));
+                let (python, js) = (code.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON), code.iter().any(|f| f.message == sekisho_p2x_js::NO_JS));
+                // One of the two languages is enough.
+                code.retain(|f| python && js || f.message != sekisho_p2x::NO_PYTHON && f.message != sekisho_p2x_js::NO_JS);
+                // Elsewhere a decorator called `tool` is a guess. Here it is what it says.
+                for f in code.iter_mut().filter(|f| f.severity == Severity::Medium && f.trace.iter().any(|t| t.contains(" of tool "))) {
+                    f.severity = Severity::High;
+                }
+                findings.extend(code);
+                findings.extend(sekisho_skills::scan_skill(path).findings.into_iter().filter(|f| f.message != "no SKILL.md found"));
+            }
             report.emit(&findings, json!({}))
         }
         Command::Scan(Scan::Installed { report }) => {
@@ -1035,8 +1118,15 @@ fn run(command: Command) -> Result<i32> {
         }
         Command::Audit { command: AuditCommand::Export { runtime, session, output } } => evidence::export(&runtime.open()?, session.as_deref(), &output),
         Command::Audit { command: AuditCommand::Check { file, key } } => evidence::check(&file, key.as_deref()),
-        Command::Audit { command: AuditCommand::Report { file, framework, key, output } } => report::run(&file, framework, key.as_deref(), output.as_deref()),
-        Command::Inventory { path, output } => inventory::run(&path, output.as_deref()),
+        Command::Audit { command: AuditCommand::Report { file, framework, key, extras, output } } => {
+            report::run(&file, framework, key.as_deref(), &extras, output.as_deref())
+        }
+        Command::Inventory { paths, installed, output } => inventory::run(&paths, installed, output.as_deref()),
+        Command::Lsp => lsp::run(std::io::stdin().lock(), std::io::stdout().lock()),
+        Command::Rules(RulesCommand::Sign { file, output, state }) => rules::sign(&file, &output, open("starter", &state)?.dir()),
+        Command::Rules(RulesCommand::Install { source, key }) => rules::install(&source, key.as_deref()),
+        Command::Rules(RulesCommand::List) => rules::list(),
+        Command::Rules(RulesCommand::Remove) => rules::remove(),
         Command::Watch { path } => ops::watch(&path),
         Command::Update { check, version, rollback, changelog } => {
             let exe = std::env::current_exe()?;

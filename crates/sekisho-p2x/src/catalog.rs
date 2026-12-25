@@ -106,7 +106,7 @@ patterns! {
     MESSAGE_TYPE = r"^email(?:\.\w+)*\.(?:EmailMessage|Message|MIMEMultipart|MIMEText)$";
     TEMPLATE_TYPE = r"^jinja2(?:\.\w+)*\.(?:Environment|SandboxedEnvironment|Template)$";
 
-    TOOL_DECORATOR = r"(?:^|\.)(?:tool|function_tool|kernel_function|tool_plain|beta_tool|register_for_execution|ai_function)(?:\(\))?$";
+    TOOL_DECORATOR = r"(?:^|\.)(?:tool|function_tool|kernel_function|tool_plain|beta_tool|register_for_execution|ai_function)(?:\(\))?$|(?i:mcp|server|app)[^ ]*\.(?:call_tool|read_resource|get_prompt)\(\)$|(?i:mcp)[^ ]*\.resource(?:\(\))?$";
     ROUTE_DECORATOR = r"\.(?:route|get|post|put|patch|delete)\(\)$";
     HTML_TAG = r"<\s*/?[a-zA-Z!]";
 }

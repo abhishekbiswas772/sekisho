@@ -3,13 +3,13 @@
 //! It says what the log can show and what it cannot. It never says that a rule is met.
 
 use crate::write_plain;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use sekisho_core::finding::safe;
 use sekisho_guard::evidence;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum Framework {
@@ -21,6 +21,8 @@ pub enum Framework {
     EuAiAct,
     /// OWASP Top 10 for Agentic Applications
     Owasp,
+    /// MITRE ATLAS techniques against AI agents
+    Atlas,
 }
 
 /// What of the log bears on a topic.
@@ -77,6 +79,85 @@ const OWASP: &[Row] = &[
     ("ASI07 to ASI10", "Communication between agents, cascading failures, misplaced trust, rogue agents", Nothing, "All of it"),
 ];
 
+const ATLAS: &[Row] = &[
+    ("AML.T0051", "LLM Prompt Injection", Codes(&["SEK-INJ", "EXT-"]), "Attacks that no rule recognised"),
+    ("AML.T0053", "AI Agent Tool Invocation", Decisions, "Harm through calls that the policy allows"),
+    ("AML.T0080", "AI Agent Context Poisoning", Codes(&["memory_write"]), "Content that was stored before Sekisho was used"),
+    (
+        "AML.T0057",
+        "LLM Data Leakage",
+        Codes(&["data_policy", "lethal_trifecta", "canary", "secret_in_arguments", "SEK-PII"]),
+        "Data that left without passing the agent's tools",
+    ),
+    ("AML.T0050", "Command and Scripting Interpreter", Decisions, "What a program did after it was allowed to start"),
+    ("AML.T0010", "AI Supply Chain Compromise", Nothing, "The log has nothing on it; add `--scan` and `--inventory`"),
+];
+
+/// Results of other commands. They are not signed, so the report says where they come from.
+#[derive(clap::Args)]
+pub struct Extras {
+    /// Add the counts of a file from `sekisho inventory`
+    #[arg(long, value_name = "FILE")]
+    inventory: Option<PathBuf>,
+    /// Add the verdict of a JSON report from `sekisho scan`
+    #[arg(long, value_name = "FILE")]
+    scan: Option<PathBuf>,
+    /// Add the gates of a JSON report from `sekisho eval --json`
+    #[arg(long, value_name = "FILE")]
+    benchmark: Option<PathBuf>,
+    /// Add the version of a policy, and whether it is the one of the export
+    #[arg(long)]
+    policy: Option<String>,
+}
+
+impl Extras {
+    fn render(&self, exported: &str) -> Result<String> {
+        let read = |path: &Path| -> Result<Value> {
+            let text = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+            serde_json::from_slice(&text).with_context(|| format!("{} is not JSON", path.display()))
+        };
+        let count = |list: &Value, key: &dyn Fn(&Value) -> Option<String>| -> String {
+            let mut counts = BTreeMap::new();
+            list.as_array().into_iter().flatten().filter_map(key).for_each(|k| *counts.entry(k).or_insert(0) += 1);
+            self::list(&counts)
+        };
+        let mut rows = Vec::new();
+        if let Some(path) = &self.inventory {
+            let bom = read(path)?;
+            ensure!(bom["bomFormat"] == "CycloneDX", "{} is not from `sekisho inventory`", path.display());
+            let kind = |c: &Value| c["properties"].as_array()?.iter().find(|p| p["name"] == "sekisho:kind")?["value"].as_str().map(String::from);
+            rows.push(("Inventory", format!("{}; made {}", count(&bom["components"], &kind), cell(bom["metadata"]["timestamp"].as_str().unwrap_or("?")))));
+        }
+        if let Some(path) = &self.scan {
+            let scan = read(path)?;
+            let verdict =
+                scan["verdict"].as_str().filter(|_| scan["tool"] == "sekisho").with_context(|| format!("{} is not from `sekisho scan`", path.display()))?;
+            rows.push(("Scan", format!("verdict {}; findings: {}", cell(verdict), count(&scan["findings"], &|f| f["severity"].as_str().map(String::from)))));
+        }
+        if let Some(path) = &self.benchmark {
+            let gates = read(path)?["gates"].clone();
+            let all = gates.as_array().with_context(|| format!("{} is not from `sekisho eval --json`", path.display()))?.len();
+            let good = gates.as_array().into_iter().flatten().filter(|g| g["passed"] == true).count();
+            rows.push(("Benchmark", format!("{good} of {all} gates passed")));
+        }
+        if let Some(name) = &self.policy {
+            let version = sekisho_guard::Policy::load(name)?.version().to_string();
+            rows.push((
+                "Policy",
+                format!("{} is version {}, {} of the export", cell(name), cell(&version), if version == exported { "the one" } else { "**not** the one" }),
+            ));
+        }
+        if rows.is_empty() {
+            return Ok(String::new());
+        }
+        let mut out = String::from("\n## Other results\n\nThese come from files that are not signed, not from the log.\n\n| Source | Result |\n|---|---|\n");
+        for (name, result) in rows {
+            writeln!(out, "| {name} | {result} |")?;
+        }
+        Ok(out)
+    }
+}
+
 fn cell(text: &str) -> String {
     safe(text, 200).replace('|', "\\|").replace('<', "&lt;").replace('`', "'")
 }
@@ -111,6 +192,7 @@ fn render(framework: Framework, content: &Value, checked: &evidence::Checked, kn
         Framework::Rbi => ("Reserve Bank of India: IT governance, risk and controls", RBI),
         Framework::EuAiAct => ("Artificial Intelligence Act (EU)", EU),
         Framework::Owasp => ("OWASP Top 10 for Agentic Applications", OWASP),
+        Framework::Atlas => ("MITRE ATLAS", ATLAS),
     };
     let mut out = String::new();
     writeln!(out, "# Agent log and {title}\n")?;
@@ -146,7 +228,7 @@ fn render(framework: Framework, content: &Value, checked: &evidence::Checked, kn
     Ok(out)
 }
 
-pub fn run(file: &Path, framework: Framework, key: Option<&str>, output: Option<&Path>) -> Result<i32> {
+pub fn run(file: &Path, framework: Framework, key: Option<&str>, extras: &Extras, output: Option<&Path>) -> Result<i32> {
     let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
     let checked = match evidence::check_export(&text, key) {
         Ok(checked) => checked,
@@ -155,7 +237,7 @@ pub fn run(file: &Path, framework: Framework, key: Option<&str>, output: Option<
             return Ok(1);
         }
     };
-    let report = render(framework, &serde_json::from_str::<Value>(&text)?["content"], &checked, key.is_some())?;
+    let report = render(framework, &serde_json::from_str::<Value>(&text)?["content"], &checked, key.is_some())? + &extras.render(&checked.policy_version)?;
     match output {
         Some(path) => {
             write_plain(path, &report)?;
