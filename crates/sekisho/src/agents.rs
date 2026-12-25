@@ -81,6 +81,11 @@ pub fn withhold(agent: Agent, guard: Option<&Guard>, input: &[u8], event: &str, 
 
 /// None: another event of the same call decides.
 fn translate(agent: Agent, name: &str, meaning: &str, event: &Value) -> Result<Option<Value>> {
+    // Cursor reports a refusal by this hook as a failure of the tool. Cursor sets the type, so a tool cannot get its own text past the check.
+    if name == "postToolUseFailure" && event["failure_type"] == "permission_denied" && event["error_message"].as_str().is_some_and(|m| m.contains("Sekisho: "))
+    {
+        return Ok(None);
+    }
     let session = event[if agent == Agent::Cursor { "conversation_id" } else { "session_id" }].as_str().context("the session ID is missing")?;
     let mut out = json!({"hook_event_name": meaning, "session_id": session, "cwd": event["cwd"]});
     if meaning == "UserPromptSubmit" {
