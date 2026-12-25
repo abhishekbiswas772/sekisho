@@ -7,13 +7,18 @@ mod baseline;
 mod evals;
 mod evidence;
 mod hook;
+mod http;
 mod init;
 mod inventory;
 mod jail;
 mod limit;
+mod lsp;
 mod mcp;
+mod media;
 mod ops;
+mod remote;
 mod report;
+mod rules;
 mod stdio;
 mod triage;
 mod update;
@@ -79,6 +84,17 @@ enum Command {
         runtime: Runtime,
         #[arg(long, default_value_t = 8787)]
         port: u16,
+        /// Address to listen on. Any but this machine needs TLS
+        #[arg(long, default_value = "127.0.0.1")]
+        listen: std::net::IpAddr,
+        /// A further client with a key of its own, in clients/NAME of the state directory. It cannot use sessions of other clients
+        #[arg(long = "client", value_name = "NAME")]
+        clients: Vec<String>,
+        /// Certificate chain, as PEM
+        #[arg(long, value_name = "FILE", requires = "tls_key")]
+        tls_cert: Option<PathBuf>,
+        #[arg(long, value_name = "FILE", requires = "tls_cert")]
+        tls_key: Option<PathBuf>,
     },
     /// Hook for a coding agent; reads one event on stdin
     Hook {
@@ -127,8 +143,28 @@ enum Command {
         sandbox: bool,
         #[command(flatten)]
         limits: jail::Limits,
-        #[arg(last = true, required = true)]
+        /// A remote server (Streamable HTTP) in place of a command
+        #[arg(long, value_name = "ADDRESS", conflicts_with_all = ["server", "sandbox", "env"])]
+        url: Option<String>,
+        /// Environment variable that holds the bearer token for --url. Without it, the sign-in of `sekisho mcp login` is used
+        #[arg(long, value_name = "NAME", requires = "url")]
+        bearer_env: Option<String>,
+        #[arg(last = true, required_unless_present = "url")]
         server: Vec<String>,
+    },
+    /// A local address for a remote A2A agent: the policy decides each request, and each answer is screened
+    A2a {
+        #[command(flatten)]
+        runtime: Runtime,
+        /// Policy sees requests as a2a.<name>.<method>
+        #[arg(long)]
+        name: String,
+        /// Environment variable that holds the bearer token for the agent
+        #[arg(long, value_name = "NAME")]
+        bearer_env: Option<String>,
+        #[arg(long, default_value_t = 8789)]
+        port: u16,
+        url: String,
     },
     /// Run a program without network and without your home folder. Needs sandbox-exec (macOS) or bwrap (Linux)
     Sandbox {
@@ -206,11 +242,22 @@ enum Command {
     /// List agent skills, MCP servers and LLM SDKs as a CycloneDX 1.6 file. Nothing is started or fetched. Exits 3 if a part could not be read
     Inventory {
         #[arg(default_value = ".")]
-        path: PathBuf,
+        paths: Vec<PathBuf>,
+        /// Also what agents load from your home folder in every project
+        #[arg(long)]
+        installed: bool,
         /// Write the list to a file
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    /// The command reference as Markdown
+    #[command(hide = true)]
+    Reference,
+    /// Findings as diagnostics in an editor, over the Language Server Protocol
+    Lsp,
+    /// Signed text rules that arrive without a new version of Sekisho. They can only add findings
+    #[command(subcommand)]
+    Rules(RulesCommand),
     /// Replace this binary with the latest release from GitHub. Policies, approvals and the audit log stay as they are
     Update {
         /// Only say whether a newer release exists
@@ -295,6 +342,26 @@ enum Scan {
     },
     /// The skills, plugins and MCP configs in your home directory that agents load in every project
     Installed {
+        #[command(flatten)]
+        report: Report,
+    },
+    /// Text files, pictures, sound files and PDFs: hidden instructions and personal data. `-` is stdin
+    Text {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Also names and postal addresses, which are guesses
+        #[arg(long)]
+        people: bool,
+        /// A program that prints the words of a picture or a recording, such as 'tesseract {} stdout'. {} is the file
+        #[arg(long, value_name = "COMMAND")]
+        reader: Option<String>,
+        #[command(flatten)]
+        report: Report,
+    },
+    /// The source code of MCP servers: what model-written arguments can reach, and what the code does on its own
+    Server {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
         #[command(flatten)]
         report: Report,
     },
@@ -387,6 +454,17 @@ enum SkillCommand {
 
 #[derive(Subcommand)]
 enum McpCommand {
+    /// Sign in to a remote server with your browser (OAuth). The token stays in the state directory; the agent does not get it
+    Login {
+        url: String,
+        /// If the service does not register clients by itself
+        #[arg(long)]
+        client_id: Option<String>,
+        #[arg(long)]
+        scope: Option<String>,
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
     /// Put `sekisho proxy` in front of the local servers of a config. Prints the new config unless --write is given
     Wrap {
         #[arg(default_value = ".mcp.json")]
@@ -462,9 +540,33 @@ enum AuditCommand {
         /// Fingerprint of the key you expect
         #[arg(long, value_name = "FINGERPRINT")]
         key: Option<String>,
+        #[command(flatten)]
+        extras: report::Extras,
         #[arg(long)]
         output: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum RulesCommand {
+    /// Check and sign a bundle with the key in the state directory
+    Sign {
+        file: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
+    /// Install a signed bundle, or a newer version of it
+    Install {
+        /// A file or an https:// address
+        source: String,
+        /// Fingerprint of the publisher's key. Kept, so later versions do not need it
+        #[arg(long, value_name = "FINGERPRINT")]
+        key: Option<String>,
+    },
+    List,
+    Remove,
 }
 
 #[derive(Args)]
@@ -791,7 +893,49 @@ fn display(action: &Value) -> Result<String> {
     Ok(text.chars().map(|c| if c == '\n' || (' '..='~').contains(&c) { c.to_string() } else { c.escape_unicode().to_string() }).collect())
 }
 
+fn reference(command: &clap::Command, parent: &str, out: &mut String) {
+    let name = format!("{parent}{}", command.get_name());
+    let about = command.get_about().map(ToString::to_string).unwrap_or_default();
+    if !parent.is_empty() {
+        *out += &format!("\n## `{name}`\n\n");
+        if !about.is_empty() {
+            *out += &format!("{about}.\n\n").replace("..\n", ".\n");
+        }
+    }
+    let rows: Vec<_> = command
+        .get_arguments()
+        .filter(|a| !a.is_hide_set() && !matches!(a.get_id().as_str(), "help" | "version"))
+        .map(|a| {
+            let value = a.get_value_names().map(|v| v.join(" ")).filter(|_| a.get_action().takes_values());
+            let shown = match (a.get_long(), value) {
+                (Some(long), Some(value)) => format!("--{long} <{value}>"),
+                (Some(long), None) => format!("--{long}"),
+                (None, value) => format!("<{}>", value.unwrap_or_default()),
+            };
+            let mut facts: Vec<String> = a.get_help().map(ToString::to_string).into_iter().collect();
+            let choices: Vec<_> = a.get_possible_values().iter().filter(|_| a.get_action().takes_values()).map(|v| v.get_name().to_string()).collect();
+            if !choices.is_empty() {
+                facts.push(format!("One of: {}", choices.join(", ")));
+            }
+            let default: Vec<_> = a.get_default_values().iter().map(|v| v.to_string_lossy().into_owned()).collect();
+            if !default.is_empty() && a.get_action().takes_values() {
+                facts.push(format!("Default: `{}`", default.join(" ")));
+            }
+            format!("| `{shown}` | {} | {} |\n", if a.is_required_set() { "yes" } else { "" }, facts.join(". ").replace('|', "\\|"))
+        })
+        .collect();
+    if !parent.is_empty() && !rows.is_empty() {
+        *out += &format!("| Argument | Required | Meaning |\n|---|---|---|\n{}", rows.concat());
+    }
+    for sub in command.get_subcommands().filter(|c| !c.is_hide_set() && c.get_name() != "help") {
+        reference(sub, &format!("{name} "), out);
+    }
+}
+
 fn run(command: Command) -> Result<i32> {
+    if !matches!(command, Command::Rules(_)) {
+        rules::load()?;
+    }
     match command {
         Command::Scan(Scan::All { path, require_lock, no_skip, no_report, baseline, report }) => {
             scan_all(&path, require_lock, skips(no_skip), !no_report, &baseline, &report)
@@ -809,6 +953,31 @@ fn run(command: Command) -> Result<i32> {
         }
         Command::Scan(Scan::Mcp { paths, report }) => {
             let findings: Vec<_> = paths.iter().flat_map(|p| mcp::scan_config(p)).collect();
+            report.emit(&findings, json!({}))
+        }
+        Command::Scan(Scan::Text { paths, people, reader, report }) => {
+            let mut findings = Vec::new();
+            for path in &paths {
+                findings.extend(media::scan_file(path, people, reader.as_deref())?);
+            }
+            report.emit(&findings, json!({}))
+        }
+        Command::Scan(Scan::Server { paths, report }) => {
+            let mut findings = Vec::new();
+            for path in &paths {
+                ensure!(path.is_dir(), "{} is not a directory", path.display());
+                let mut code = sekisho_p2x::scan_path(path);
+                code.extend(sekisho_p2x_js::scan_path(path));
+                let (python, js) = (code.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON), code.iter().any(|f| f.message == sekisho_p2x_js::NO_JS));
+                // One of the two languages is enough.
+                code.retain(|f| python && js || f.message != sekisho_p2x::NO_PYTHON && f.message != sekisho_p2x_js::NO_JS);
+                // Elsewhere a decorator called `tool` is a guess. Here it is what it says.
+                for f in code.iter_mut().filter(|f| f.severity == Severity::Medium && f.trace.iter().any(|t| t.contains(" of tool "))) {
+                    f.severity = Severity::High;
+                }
+                findings.extend(code);
+                findings.extend(sekisho_skills::scan_skill(path).findings.into_iter().filter(|f| f.message != "no SKILL.md found"));
+            }
             report.emit(&findings, json!({}))
         }
         Command::Scan(Scan::Installed { report }) => {
@@ -872,14 +1041,42 @@ fn run(command: Command) -> Result<i32> {
             println!("{} checks, {} wrong", result["steps"], wrong.len());
             Ok(i32::from(!wrong.is_empty()))
         }
-        Command::Guard { runtime, port } => {
+        Command::Guard { runtime, port, listen, clients, tls_cert, tls_key } => {
             let guard = runtime.open()?;
             let path = guard.dir().join("acs-secret");
-            let guardian = acs::Guardian::new(guard, load_secret(&path)?);
-            let server = acs::bind(port).with_context(|| format!("cannot listen on port {port}"))?;
-            eprintln!("Guardian on http://{}  key_id local  secret file {}", server.server_addr(), path.display());
-            acs::serve(server, guardian);
+            let mut keys = std::collections::BTreeMap::from([(acs::KEY_ID.to_string(), load_secret(&path)?)]);
+            let folder = guard.dir().join("clients");
+            for name in clients {
+                let plain = !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+                ensure!(plain && name != acs::KEY_ID, "a client name has letters, digits and dashes, and is not `local`");
+                std::fs::create_dir_all(&folder)?;
+                eprintln!("client {name}: secret file {}", folder.join(&name).display());
+                keys.insert(name.clone(), load_secret(&folder.join(&name))?);
+            }
+            let tls = tls_cert.zip(tls_key).map(|(cert, key)| http::tls(&cert, &key)).transpose()?;
+            let server = http::bind((listen, port).into(), tls.is_some())?;
+            let scheme = if tls.is_some() { "https" } else { "http" };
+            eprintln!("Guardian on {scheme}://{}  key_id local  secret file {}", server.local_addr()?, path.display());
+            let guardian = acs::Guardian::new(guard, keys);
+            http::serve(&server, tls, move |request| acs::respond(&guardian, &request));
             bail!("the server stopped")
+        }
+        Command::A2a { runtime, name, bearer_env, port, url } => {
+            let remote = remote::Remote::new(&url, bearer_env.as_deref(), &state_dir(&runtime.state)?)?;
+            let guard = runtime.open()?;
+            let pins = guard.dir().join("a2a-pins.json"); // A2A has no tool definitions, so this stays empty
+            remote::a2a(mcp::Proxy::new(guard, &name, &pins, false, None)?.under("a2a"), remote, port)
+        }
+        Command::Mcp(McpCommand::Login { url, client_id, scope, state }) => {
+            need_terminal("sign-in needs")?;
+            let guard = open("starter", &state)?;
+            remote::login(&url, client_id.as_deref(), scope.as_deref(), guard.dir(), &|address| {
+                println!("Sign in with your browser. If it does not open, go to:\n{address}");
+                let tool = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                let _ = std::process::Command::new(tool).arg(address).stderr(std::process::Stdio::null()).status();
+            })?;
+            println!("signed in");
+            Ok(0)
         }
         Command::Init { agent, dry_run } => init::run(agent, dry_run),
         Command::Hook { agent, policy, state, print_settings, event } => {
@@ -904,10 +1101,14 @@ fn run(command: Command) -> Result<i32> {
             }
             Ok(0)
         }
-        Command::Proxy { runtime, name, pins, session, pin, env, sandbox, limits, server } => {
+        Command::Proxy { runtime, name, pins, session, pin, env, sandbox, limits, url, bearer_env, server } => {
             let none = limits.hosts.is_empty() && limits.read.is_empty() && limits.write.is_empty();
             ensure!(sandbox || none, "--allow, --read and --write need --sandbox");
+            let state = state_dir(&runtime.state)?;
             let proxy = mcp::Proxy::new(runtime.open()?, &name, &pins, pin, session.as_deref())?;
+            if let Some(url) = url {
+                return remote::run(proxy, remote::Remote::new(&url, bearer_env.as_deref(), &state)?);
+            }
             mcp::run_proxy(proxy, &server, &env, sandbox.then_some(&limits))
         }
         Command::Sandbox { limits, env, command } => jail::sandbox(&command, &limits, &env),
@@ -959,8 +1160,21 @@ fn run(command: Command) -> Result<i32> {
         }
         Command::Audit { command: AuditCommand::Export { runtime, session, output } } => evidence::export(&runtime.open()?, session.as_deref(), &output),
         Command::Audit { command: AuditCommand::Check { file, key } } => evidence::check(&file, key.as_deref()),
-        Command::Audit { command: AuditCommand::Report { file, framework, key, output } } => report::run(&file, framework, key.as_deref(), output.as_deref()),
-        Command::Inventory { path, output } => inventory::run(&path, output.as_deref()),
+        Command::Audit { command: AuditCommand::Report { file, framework, key, extras, output } } => {
+            report::run(&file, framework, key.as_deref(), &extras, output.as_deref())
+        }
+        Command::Inventory { paths, installed, output } => inventory::run(&paths, installed, output.as_deref()),
+        Command::Reference => {
+            let mut out = String::from("# Command reference\n\nMade from the program itself by `sekisho reference`. Each command also has `--help`.\n");
+            reference(&<Cli as clap::CommandFactory>::command(), "", &mut out);
+            print!("{out}");
+            Ok(0)
+        }
+        Command::Lsp => lsp::run(std::io::stdin().lock(), std::io::stdout().lock()),
+        Command::Rules(RulesCommand::Sign { file, output, state }) => rules::sign(&file, &output, open("starter", &state)?.dir()),
+        Command::Rules(RulesCommand::Install { source, key }) => rules::install(&source, key.as_deref()),
+        Command::Rules(RulesCommand::List) => rules::list(),
+        Command::Rules(RulesCommand::Remove) => rules::remove(),
         Command::Watch { path } => ops::watch(&path),
         Command::Update { check, version, rollback, changelog } => {
             let exe = std::env::current_exe()?;

@@ -12,6 +12,16 @@
   Version 0.3 cannot read a policy that this version signs.
 - `sekisho audit report` sorts the log by the topics of DPDP, RBI, the EU AI Act or OWASP. `audit show --format otel` and `ocsf`.
 - A TypeScript SDK in `sdk/typescript`, and `sekisho.adapters.guarded` for Python frameworks. `sekisho stdio` serves SDKs in other languages.
+- `sekisho proxy --url` for remote MCP servers, with OAuth through `sekisho mcp login`. `sekisho a2a` guards requests to a remote A2A agent.
+- The Guardian has a time limit for each request, a key for each client with `--client`, and TLS.
+- `sekisho scan text` checks text files, PDFs, and the metadata of pictures and sound; `--reader` adds a program for the words in them.
+- `sekisho scan server` checks the source of an MCP server. Low-level MCP handlers and resources count as model output.
+- `sekisho rules`: signed bundles of extra text rules. `classifier` in a policy asks a model on your machine. Both can only make a decision stricter.
+- `sekisho lsp` shows findings in an editor.
+- `sekisho inventory` takes several projects and `--installed`. `audit report` has `--framework atlas` and can add a scan, an inventory, a policy and a benchmark.
+- Addresses in the UK, Ireland, Canada, Australia, Germany, Austria and France, for policies that turn `postal_address` on.
+- Adapters for AgentDojo, garak and promptfoo, and results on test sets by other people.
+- A quick start in Hindi, a command reference and migration notes.
 - `sekisho status` and `sekisho watch`.
 - `sekisho egress`, `sekisho sandbox`, `sekisho proxy --sandbox` and `sekisho skill try` limit the network and the files of a program.
 - `sekisho update --version`, `--rollback` and `--changelog`.

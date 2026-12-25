@@ -209,6 +209,69 @@ fn protocol_attacks_are_refused() {
     assert_eq!(client.send(&client.build("system/ping", json!({"echo": "hi"})))["result"]["payload"]["echo"], "hi");
 }
 
+/// A second Guardian on the same state directory, with a client of its own key and with TLS.
+#[test]
+fn clients_have_their_own_keys_and_tls_works() {
+    let mut server = start();
+    let file = |name: &str| server.dir.path().join(name);
+    let made = Command::new("openssl")
+        .args(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2", "-subj", "/CN=localhost"])
+        .args(["-addext", "subjectAltName=IP:127.0.0.1", "-addext", "basicConstraints=critical,CA:TRUE", "-out"])
+        .arg(file("cert.pem"))
+        .arg("-keyout")
+        .arg(file("key.pem"))
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let run = |more: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sekisho"));
+        command.args(["guard", "--port", "0", "--client", "bot", "--policy"]).arg(file("policy.yaml")).arg("--state").arg(file("state")).args(more);
+        command.stderr(Stdio::piped()).spawn().unwrap()
+    };
+    let refused = run(&["--listen", "0.0.0.0"]).wait_with_output().unwrap();
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("needs --tls-cert"), "{refused:?}");
+
+    let (cert, key) = (file("cert.pem"), file("key.pem"));
+    let mut child = run(&["--tls-cert", cert.to_str().unwrap(), "--tls-key", key.to_str().unwrap()]);
+    let lines: Vec<_> = BufReader::new(child.stderr.take().unwrap()).lines().take(2).map(Result::unwrap).collect();
+    let address = lines[1].split("https://").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+    let secret = hex::decode(std::fs::read_to_string(file("state/clients/bot")).unwrap().trim()).unwrap();
+    let post = |body: Value| {
+        let out = Command::new("curl")
+            .args(["-sS", "--noproxy", "*", "--cacert"])
+            .arg(&cert)
+            .args(["-d", &body.to_string()])
+            .arg(format!("https://{address}/"))
+            .output();
+        let out = out.unwrap();
+        serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"))
+    };
+    let client = Client::new(&server);
+    let sign = |mut request: Value, id: &str, secret: &[u8]| {
+        let value = signature(&session_key(secret, &client.session), &request, "params");
+        request["params"]["signature"] = json!({"algorithm": "HMAC-SHA256", "key_id": id, "value": value});
+        request
+    };
+    let query = || client.build("steps/toolCallRequest", call("db.query", json!({})));
+    let hello = json!({"acs_versions_supported": ["0.1.0"], "methods_implemented": ["steps/toolCallRequest"], "transports_supported": ["http"], "provenance_producer": "none"});
+    let results = [
+        post(sign(client.build("handshake/hello", hello), "bot", &secret)),
+        post(sign(query(), "bot", &secret)),
+        post(sign(query(), "local", &secret)),
+        post(sign(query(), "bot", &server.secret)),
+        post(sign(query(), "nobody", &secret)),
+        // The same session ID under the other key is another session, which has had no handshake.
+        post(sign(query(), "local", &server.secret)),
+    ];
+    child.kill().unwrap();
+    child.wait().unwrap();
+    server.child.kill().unwrap();
+    assert!(results[0]["result"].is_object() && results[1]["result"]["decision"] == "allow", "{results:?}");
+    assert_eq!(results[1]["result"]["signature"]["key_id"], "bot");
+    assert!(results[2..5].iter().all(|r| r["error"]["code"] == -32004), "{results:?}");
+    assert_eq!(results[5]["error"]["code"], -32003);
+}
+
 /// Checks the payload against its own schema too, which the envelope schema does not do.
 fn hook(client: &Client, method: &str, file: &str, payload: Value) -> Value {
     let errors: Vec<_> = schema(&format!("hooks/{file}.json")).iter_errors(&payload).map(|e| e.to_string()).collect();

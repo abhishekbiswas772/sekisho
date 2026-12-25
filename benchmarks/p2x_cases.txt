@@ -1117,3 +1117,40 @@ def go(q):
         if cmd in ALLOWED:
             break
     os.system(cmd)
+
+# case: mcp-low-level-server | expect: CMD
+import subprocess
+from mcp.server.lowlevel import Server
+
+server = Server("files")
+
+@server.call_tool()
+async def call_tool(name: str, arguments: dict):
+    return subprocess.run(arguments["command"], shell=True, capture_output=True)
+
+# case: mcp-resource-path | expect: FILE
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("notes")
+
+@mcp.resource("notes://{name}")
+def note(name: str) -> str:
+    return open("/srv/notes/" + name).read()
+
+# case: mcp-low-level-fixed-command | expect: none
+import subprocess
+from mcp.server.lowlevel import Server
+
+server = Server("files")
+
+@server.call_tool()
+async def call_tool(name: str, arguments: dict):
+    if name == "status":
+        return subprocess.run(["git", "status"], capture_output=True)
+
+# case: other-resource-decorator | expect: none
+from cloud import registry
+
+@registry.resource("notes")
+def note(name: str) -> str:
+    return open("/srv/notes/" + name).read()

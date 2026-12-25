@@ -117,7 +117,19 @@ static PLACE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static US_STREET: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"\b\d{1,6} (?:(?:[NSEW]\.?|[A-Z][\w.'-]*|\d{1,3}(?:st|nd|rd|th))[ ]){1,5}(?:St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place|Pkwy|Parkway|Ter|Terrace|Cir|Circle|Hwy|Highway)\b|\bP\.? ?O\.? Box \d+",
+        r"\b\d{1,6} (?:(?:[NSEW]\.?|[A-Z][\w.'-]*|\d{1,3}(?:st|nd|rd|th))[ ]){1,5}(?:St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place|Pkwy|Parkway|Ter|Terrace|Cir|Circle|Hwy|Highway|Close|Crescent|Cres|Gardens|Square|Mews|Hill|Grove|Row|Park|Parade|Esplanade|Quay)\b|\bP\.? ?O\.? Box \d+",
+    )
+});
+/// Postal codes of the United Kingdom, Canada, Ireland and Australia. They follow a street in the same order as in the US.
+static OTHER_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"\b(?:[A-Z]{1,2}\d[A-Z\d]? ?\d[ABD-HJLNP-UW-Z]{2}|[ABCEGHJ-NPRSTVXY]\d[A-Z] ?\d[A-Z]\d|[AC-FHKNPRTV-Y]\d[\dW] ?[0-9AC-FHKNPRTV-Y]{4}|(?:NSW|VIC|QLD|WA|SA|TAS|ACT|NT),? \d{4})\b",
+    )
+});
+/// Whole addresses of Germany, Austria and France, where the code stands before the town.
+static EUROPE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"\b\p{Lu}[\p{L}.-]*(?:[ -]\p{Lu}[\p{L}.-]*){0,3}(?:[ -]?[Ss]tra(?:ß|ss)e|[Ss]tr\.|[Ww]eg|[ -]?[Pp]latz|[ -]?[Aa]llee|[Gg]asse|[Dd]amm|[Uu]fer) \d{1,4} ?[a-z]?,?\s(?:[DA]-)?\d{4,5} \p{Lu}\p{L}+|\b\d{1,4}(?: ?(?:bis|ter))?,? (?i:rue|avenue|boulevard|place|chemin|impasse|quai|allée|cours) [\p{L}'’ -]{2,60},?\s\d{5} \p{Lu}\p{L}+",
     )
 });
 static ADDRESS_LABEL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?:address|पता)[\x22']?[ \t]{0,3}[:=-]\s{0,3}[\x22']?"));
@@ -127,7 +139,8 @@ const REACH: usize = 200;
 
 fn addresses(text: &str, out: &mut Vec<(Range<usize>, Entity)>) {
     let digit = |c: char| c.is_numeric();
-    for (codes, us) in [(&PIN, false), (&ZIP, true)] {
+    out.extend(EUROPE.find_iter(text).map(|m| (m.range(), Entity::PostalAddress)));
+    for (codes, us) in [(&PIN, false), (&ZIP, true), (&OTHER_CODE, true)] {
         for code in codes.find_iter(text) {
             if text[code.end()..].starts_with(|c: char| digit(c) || c.is_alphabetic() || c == '_')
                 || text[..code.start()].ends_with(|c: char| c.is_alphanumeric() || "_.+/#$₹".contains(c))

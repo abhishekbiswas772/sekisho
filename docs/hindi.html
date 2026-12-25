@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="hi"><head><meta charset="utf-8"><title>हिंदी में शुरुआत · Sekisho</title>
+<meta name="description" content="Sekisho quick start in Hindi: install, scan a project, guard an agent and approve calls.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/hindi.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>हिंदी में शुरुआत</h1>
+<p>इंस्टॉल, जाँच, पहरा और मंज़ूरी।</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="commands.html">Commands</a><a href="migration.html">Migration</a><a href="hindi.html" aria-current="page">हिंदी</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<p>Sekisho आपके कंप्यूटर पर चलता है। यह AI एजेंट के skills, MCP सर्वर और कोड की जाँच करता है, और एजेंट के हर टूल कॉल पर आपकी policy लागू करता है। यह prompt injection को पूरी तरह नहीं रोकता। साफ़ रिपोर्ट इस बात का सबूत नहीं है कि कोई skill सुरक्षित है।</p>
+</section>
+<section>
+<h2 id="1-इसटल-कर">1. इंस्टॉल करें</h2>
+<pre><code class="language-sh">cargo install --locked --git https://github.com/abhishekbiswas772/sekisho sekisho</code></pre>
+<p>Rust नहीं है? Linux या macOS का प्रोग्राम <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a> से लें। Windows पर यह केवल WSL में चलता है।</p>
+</section>
+<section>
+<h2 id="2-परजकट-क-जच-कर">2. प्रोजेक्ट की जाँच करें</h2>
+<pre><code class="language-sh">cd your-project
+sekisho scan all          # skills, MCP config और कोड
+sekisho scan installed    # जो आपके home फ़ोल्डर से हर प्रोजेक्ट में लोड होता है</code></pre>
+<p>नतीजे के अंत में <code>verdict</code> आता है:</p>
+<div class="table-wrap"><table><thead><tr><th>Verdict</th><th>Exit code</th><th>मतलब</th></tr></thead><tbody><tr><td><code>clean</code></td><td>0</td><td>कुछ नहीं मिला</td></tr><tr><td><code>review</code></td><td>0</td><td>कुछ मिला है, देख लें</td></tr><tr><td><code>block</code></td><td>1</td><td>गंभीर समस्या है, पहले उसे ठीक करें</td></tr><tr><td><code>incomplete</code></td><td>3</td><td>कुछ पढ़ा नहीं जा सका, इसलिए इसे साफ़ न मानें</td></tr></tbody></table></div>
+<p><code>sekisho-report.md</code> में हर समस्या और उसे ठीक करने का तरीका लिखा होता है।</p>
+</section>
+<section>
+<h2 id="3-एजट-पर-पहर-लगए">3. एजेंट पर पहरा लगाएँ</h2>
+<pre><code class="language-sh">sekisho init --agent claude</code></pre>
+<p>यह प्रोजेक्ट में एक policy और जाँच की फ़ाइलें जोड़ता है और किसी मौजूद फ़ाइल को नहीं बदलता। एजेंट की settings यह नहीं छूता: हुक के लिए क्या जोड़ना है, यह <code>sekisho hook --print-settings</code> बताता है। दूसरे एजेंट के लिए <a href="agents.html">यह पेज</a> देखें।</p>
+<p>इसके बाद हर टूल कॉल पर चार में से एक फ़ैसला होता है: <code>allow</code> (चलने दो), <code>modify</code> (बदलकर चलने दो), <code>ask</code> (आपसे पूछो) या <code>deny</code> (रोको)।</p>
+</section>
+<section>
+<h2 id="4-मजर-द-य-रक">4. मंज़ूरी दें या रोकें</h2>
+<pre><code class="language-sh">sekisho inbox     # मंज़ूरी के अनुरोध यहाँ दिखते हैं
+sekisho pause     # सारे टूल कॉल तुरंत बंद
+sekisho resume    # फिर से चालू</code></pre>
+<p>मंज़ूरी केवल टर्मिनल में बैठा व्यक्ति दे सकता है, एजेंट नहीं। हाँ कहने से पहले पूरा अनुरोध पढ़ें।</p>
+</section>
+<section>
+<h2 id="5-नज-डट">5. निजी डेटा</h2>
+<p>आधार, PAN, GSTIN, IFSC, UPI, वोटर ID, ABHA, कार्ड नंबर, ईमेल और फ़ोन नंबर पहचाने जाते हैं और छिपाए जा सकते हैं। नाम और पते <a href="names.html">चालू करने पर</a> ही देखे जाते हैं। DPDP क़ानून के विषयों के हिसाब से लॉग की रिपोर्ट:</p>
+<pre><code class="language-sh">sekisho audit export --output audit.json
+sekisho audit report audit.json --framework dpdp</code></pre>
+<p>यह रिपोर्ट क़ानूनी सलाह नहीं है।</p>
+<p>सभी कमांड <a href="commands.html">यहाँ</a> हैं (अंग्रेज़ी में)।</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>
