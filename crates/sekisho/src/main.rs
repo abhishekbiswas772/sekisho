@@ -1,6 +1,7 @@
 //! Command line. Exit codes: 0 clean or review, 1 blocked, 2 usage or config error, 3 incomplete.
 
 mod acs;
+mod adopt;
 mod agents;
 mod baseline;
 mod evals;
@@ -59,6 +60,12 @@ enum Command {
         #[arg(long, default_value = "sekisho.lock.json")]
         lock: PathBuf,
     },
+    /// Install a skill after a scan
+    #[command(subcommand)]
+    Skill(SkillCommand),
+    /// Change an MCP config
+    #[command(subcommand)]
+    Mcp(McpCommand),
     /// Validate a policy, or explain one action
     #[command(subcommand)]
     Policy(PolicyCommand),
@@ -229,7 +236,12 @@ enum Scan {
         #[command(flatten)]
         report: Report,
     },
-    /// MCP client config files
+    /// The skills, plugins and MCP configs in your home directory that agents load in every project
+    Installed {
+        #[command(flatten)]
+        report: Report,
+    },
+    /// MCP client config files, and saved answers to `tools/list`
     Mcp {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
@@ -269,6 +281,45 @@ enum CanaryCommand {
     New {
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum SkillCommand {
+    /// Fetch, scan, lock and install one skill. A blocked or incomplete one is not installed. Nothing in it is run
+    Install {
+        /// An https:// git address or a local folder
+        source: String,
+        /// Which skill, if there are several
+        #[arg(long)]
+        skill: Option<String>,
+        /// Folder for the skill. An existing skill is never replaced
+        #[arg(long, default_value = ".claude/skills")]
+        to: PathBuf,
+        #[arg(long, default_value = "sekisho.lock.json")]
+        lock: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpCommand {
+    /// Put `sekisho proxy` in front of the local servers of a config. Prints the new config unless --write is given
+    Wrap {
+        #[arg(default_value = ".mcp.json")]
+        config: PathBuf,
+        /// Policy file, or a built-in name
+        #[arg(long, default_value = "mcp-client")]
+        policy: String,
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+        #[arg(long, default_value = "sekisho.mcp.lock.json")]
+        pins: PathBuf,
+        /// Accept the tools that each server lists now and later. A changed tool is still refused
+        #[arg(long)]
+        pin: bool,
+        /// Change the file, and keep the old one next to it
+        #[arg(long)]
+        write: bool,
     },
 }
 
@@ -654,6 +705,18 @@ fn run(command: Command) -> Result<i32> {
         Command::Scan(Scan::Mcp { paths, report }) => {
             let findings: Vec<_> = paths.iter().flat_map(|p| mcp::scan_config(p)).collect();
             report.emit(&findings, json!({}))
+        }
+        Command::Scan(Scan::Installed { report }) => {
+            let (skills, configs) = adopt::installed(&std::env::home_dir().context("no home directory")?);
+            let results: Vec<_> = skills.iter().map(|s| sekisho_skills::scan_skill(s)).collect();
+            let mut findings: Vec<_> = results.iter().flat_map(|r| r.findings.clone()).collect();
+            findings.extend(configs.iter().flat_map(|c| mcp::scan_config(c)));
+            eprintln!("scanned: {} skills, {} MCP configs", skills.len(), configs.len());
+            report.emit(&findings, json!({"scanned": {"skills": skills.len(), "mcp_configs": configs.len()}}))
+        }
+        Command::Skill(SkillCommand::Install { source, skill, to, lock }) => adopt::install(&source, skill.as_deref(), &to, &lock),
+        Command::Mcp(McpCommand::Wrap { config, policy, state, pins, pin, write }) => {
+            adopt::wrap(&config, &adopt::Wrap { policy: &policy, state: &state, pins: &pins, pin, write })
         }
         Command::Triage { report, send_to_typesafe, exit_test, state } => {
             let state = state_dir(&state)?;
