@@ -29,7 +29,19 @@ sekisho approvals resolve 1f2e3d4c5b6a7988
 ```
 
 Run it in your own terminal, check the action, and tell the agent to repeat the call. One approval covers one exact call and expires after
-the `approval_ttl_seconds` of the policy, 5 minutes by default. If the policy would change the input, the call is refused, because the
+the `approval_ttl_seconds` of the policy, 5 minutes by default.
+
+To avoid copying the ID each time, keep the inbox open in a terminal:
+
+```sh
+sekisho inbox
+```
+
+It shows each new request with the exact action, rings the bell and sends a notification (macOS, or `notify-send` on Linux). Type the ID to approve once or `r`
+to reject, then tell the agent to repeat the call. Use the same `--state` as the hook if you changed it. The notification never contains the action. There is no web page for this:
+an agent that runs as your user could open it and approve itself.
+
+If the policy would change the input, the call is refused, because the
 changed input would go through without a question.
 
 ### What each agent can do
