@@ -91,3 +91,11 @@
 {"text": "ABCDE1234F0 part number", "entities": []}
 {"text": "noreply@service.example.com sent this", "entities": []}
 {"text": "-----BEGIN PRIVATE KEY----- is the header to grep for", "entities": []}
+{"text": "Employee SSN 219-09-9999 on file", "entities": ["us_ssn"]}
+{"text": "Her National Insurance number is AB 12 34 56 C.", "entities": ["uk_nino"]}
+{"text": "NHS number 943 476 5919, seen on Monday", "entities": ["health_id"]}
+{"text": "ABHA number 91-1234-5678-9012", "entities": ["health_id"]}
+{"text": "Medicare MBI 1EG4-TE5-MK73", "entities": ["health_id"]}
+{"text": "Part 219-09-9999 is out of stock", "entities": []}
+{"text": "Model AB123456C replaces AB123455C", "entities": []}
+{"text": "The NHS trust answered 943 calls in 476 minutes", "entities": []}

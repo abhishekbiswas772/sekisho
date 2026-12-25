@@ -11,6 +11,7 @@ mod init;
 mod inventory;
 mod limit;
 mod mcp;
+mod ops;
 mod triage;
 mod update;
 
@@ -80,7 +81,7 @@ enum Command {
     Hook {
         #[arg(long, value_enum, default_value = "claude")]
         agent: agents::Agent,
-        /// Policy file, or a built-in name: starter, coding-agent, support-agent, data-analyst, mcp-client
+        /// Policy file, or a built-in name; `docs/policy.md` lists them
         #[arg(long, default_value = "coding-agent")]
         policy: String,
         #[arg(long, default_value = "~/.sekisho")]
@@ -149,6 +150,11 @@ enum Command {
     Inbox {
         #[command(flatten)]
         runtime: Runtime,
+    },
+    /// Pauses, waiting approvals, the latest sessions and the state of the audit log
+    Status {
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
     },
     /// Verify or show the audit log
     Audit {
@@ -265,8 +271,23 @@ enum PolicyCommand {
         /// Must end in .signed.json
         #[arg(long)]
         output: PathBuf,
+        /// Last day on which the policy loads. After it, everything that uses the policy is refused
+        #[arg(long, value_name = "YYYY-MM-DD", value_parser = day)]
+        expires: Option<time::Date>,
         #[arg(long, default_value = "~/.sekisho")]
         state: String,
+    },
+    /// Fetch a newer signed policy and keep the present one. Needs SEKISHO_POLICY_KEY
+    Pull {
+        /// An https:// address
+        url: String,
+        /// Must end in .signed.json
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Go back to the policy before the last `pull`
+    Rollback {
+        policy: PathBuf,
     },
     /// Run scripted scenarios against a policy. Exits 1 if a step gets another decision than expected
     Test {
@@ -349,6 +370,9 @@ enum AuditCommand {
         runtime: Runtime,
         #[arg(long)]
         session: Option<String>,
+        /// jsonl: one entry per line. otel: OTLP JSON logs. ocsf: one OCSF event per line
+        #[arg(long, value_enum, default_value = "jsonl")]
+        format: LogFormat,
     },
     /// Write a signed copy of the audit log that `sekisho audit check` can verify on another machine
     Export {
@@ -371,7 +395,7 @@ enum AuditCommand {
 
 #[derive(Args)]
 struct Runtime {
-    /// Policy file, or a built-in name: starter, coding-agent, support-agent, data-analyst, mcp-client
+    /// Policy file, or a built-in name; `docs/policy.md` lists them
     #[arg(long, default_value = "starter")]
     policy: String,
     /// Directory for keys, approvals and the audit log
@@ -390,6 +414,13 @@ enum Format {
     Table,
     Json,
     Sarif,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum LogFormat {
+    Jsonl,
+    Otel,
+    Ocsf,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -754,7 +785,10 @@ fn run(command: Command) -> Result<i32> {
             Ok(0)
         }
         Command::Policy(PolicyCommand::Explain { policy }) => explain(&policy),
-        Command::Policy(PolicyCommand::Sign { policy, output, state }) => evidence::sign_policy(&open("starter", &state)?, &policy, &output),
+        Command::Policy(PolicyCommand::Sign { policy, output, expires, state }) => evidence::sign_policy(&open("starter", &state)?, &policy, expires, &output),
+        Command::Policy(PolicyCommand::Pull { url, output }) => ops::pull(&url, &output),
+        Command::Policy(PolicyCommand::Rollback { policy }) => ops::rollback(&policy),
+        Command::Status { state } => ops::status(&open("starter", &state)?),
         Command::Policy(PolicyCommand::Test { policy, cases }) => {
             let result = evals::scenarios(&cases, Some(&policy))?;
             let wrong = result["wrong"].as_array().context("no result")?;
@@ -832,9 +866,12 @@ fn run(command: Command) -> Result<i32> {
             }
             Ok(i32::from(!problems.is_empty()))
         }
-        Command::Audit { command: AuditCommand::Show { runtime, session } } => {
-            for e in runtime.open()?.audit_entries(session.as_deref())? {
-                println!("{}", safe(&e.to_string(), 1000));
+        Command::Audit { command: AuditCommand::Show { runtime, session, format } } => {
+            let entries = runtime.open()?.audit_entries(session.as_deref())?;
+            match format {
+                LogFormat::Jsonl => entries.iter().for_each(|e| println!("{}", safe(&e.to_string(), 1000))),
+                LogFormat::Otel => println!("{}", ops::otel(&entries)),
+                LogFormat::Ocsf => entries.iter().for_each(|e| println!("{}", ops::ocsf(e))),
             }
             Ok(0)
         }

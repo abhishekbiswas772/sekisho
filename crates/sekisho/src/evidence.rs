@@ -18,11 +18,11 @@ pub fn export(guard: &Guard, session: Option<&str>, output: &Path) -> Result<i32
     Ok(0)
 }
 
-pub fn sign_policy(guard: &Guard, policy: &Path, output: &Path) -> Result<i32> {
+pub fn sign_policy(guard: &Guard, policy: &Path, expires: Option<time::Date>, output: &Path) -> Result<i32> {
     ensure!(output.to_string_lossy().ends_with(".signed.json"), "name the output FILE.signed.json, so that it is never read as an unsigned policy");
     let text = std::fs::read_to_string(policy).with_context(|| format!("cannot read {}", policy.display()))?;
     Policy::from_yaml(&text, output.parent().unwrap_or(Path::new(".")))?;
-    save(&signed::sign("policy", text.into(), guard.dir())?, output)?;
+    save(&signed::sign_policy(&text, expires.map(|day| day.to_string()).as_deref(), guard.dir())?, output)?;
     Ok(0)
 }
 

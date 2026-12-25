@@ -68,6 +68,27 @@ fn a_signed_policy_starts_only_with_its_key() {
 }
 
 #[test]
+fn a_signed_policy_can_end_and_the_log_reaches_other_systems() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("p.yaml"), "version: 1\ntools:\n  - {name: Read, side_effect: read, action: allow}\n").unwrap();
+    let sign = |day: &str| sekisho(dir.path(), &["policy", "sign", "p.yaml", "--output", "p.signed.json", "--expires", day], "", None);
+    assert_eq!(sign("2020-01-01").status.code(), Some(2), "a past date is a mistake");
+    let key = fingerprint(&sign("2999-01-01"));
+    let hook = sekisho(dir.path(), &["hook", "--policy", "p.signed.json", "--state", "state"], READ, Some(&key));
+    assert_eq!(hook.status.code(), Some(0), "{hook:?}");
+    let rollback = sekisho(dir.path(), &["policy", "rollback", "p.signed.json"], "", Some(&key));
+    assert_eq!(rollback.status.code(), Some(2), "there is no earlier policy");
+
+    let show = |format: &str| sekisho(dir.path(), &["audit", "show", "--state", "state", "--format", format], "", None).stdout;
+    let otel: Value = serde_json::from_slice(&show("otel")).unwrap();
+    let records = otel["resourceLogs"][0]["scopeLogs"][0]["logRecords"].as_array().unwrap().len();
+    let events: Vec<Value> = show("ocsf").split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
+    assert!(records > 0 && events.len() == records && events[0]["class_uid"] == 6003, "{events:?}");
+    let status = sekisho(dir.path(), &["status", "--state", "state"], "", None);
+    assert!(status.status.success() && String::from_utf8_lossy(&status.stdout).contains("audit log: intact"), "{status:?}");
+}
+
+#[test]
 fn the_inventory_is_valid_cyclonedx_and_holds_no_secret() {
     let dir = tempfile::tempdir().unwrap();
     let skill = dir.path().join(".claude/skills/notes");

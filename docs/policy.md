@@ -44,7 +44,7 @@ Channels: `user_message`, `retrieval`, `memory`, `tool_result`, `agent_message`,
 
 Data types that are off until you name them: `person_name`, `postal_address`; see [names](names.md).
 
-Data types: `secret`, `gstin`, `iban`, `payment_card`, `aadhaar`, `pan`, `ifsc`, `voter_id`, `passport`, `email`, `upi`, `phone`.
+Data types: `secret`, `gstin`, `iban`, `payment_card`, `aadhaar`, `pan`, `ifsc`, `voter_id`, `passport`, `us_ssn`, `uk_nino`, `health_id`, `email`, `upi`, `phone`.
 `block` stops an outbound action that carries the value. In content, which has nothing to stop, `block` redacts.
 JSON numbers of 12 to 19 digits are checked for `payment_card` and `aadhaar`, which have a checksum; a redacted number becomes a string.
 
