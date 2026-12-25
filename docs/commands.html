@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Command reference · Sekisho</title>
+<meta name="description" content="Reference of all sekisho commands, options and defaults.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/commands.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Command reference</h1>
+<p>Every command and option.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="commands.html" aria-current="page">Commands</a><a href="migration.html">Migration</a><a href="hindi.html">हिंदी</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<p>Made from the program itself by <code>sekisho reference</code>. Each command also has <code>--help</code>.</p>
+</section>
+<section>
+<h2 id="sekisho-scan"><code>sekisho scan</code></h2>
+<p>Static scans; nothing is executed or fetched.</p>
+</section>
+<section>
+<h2 id="sekisho-scan-all"><code>sekisho scan all</code></h2>
+<p>Everything below, wherever it is in a project; also checks skills against sekisho.lock.json if there is one.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATH&gt;</code></td><td></td><td>Default: <code>.</code></td></tr><tr><td><code>--require-lock</code></td><td></td><td>Fail when the project has skills but no sekisho.lock.json. For gates, where deleting the file must not pass</td></tr><tr><td><code>--no-skip</code></td><td></td><td>Also read virtual environments, node_modules and build output. For gates, where a checkout should hold none</td></tr><tr><td><code>--no-report</code></td><td></td><td>Do not write sekisho-report.md, the list of fixes in order, to the current directory</td></tr><tr><td><code>--baseline &lt;FILE&gt;</code></td><td></td><td>Show findings listed in this file as known; only others count for the exit code. Review changes to the file like code</td></tr><tr><td><code>--write-baseline &lt;FILE&gt;</code></td><td></td><td>Record the current findings in this file, replacing it</td></tr><tr><td><code>--format &lt;FORMAT&gt;</code></td><td></td><td>One of: table, json, sarif. Default: <code>table</code></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td>Write the report to a file</td></tr><tr><td><code>--fail-on &lt;FAIL_ON&gt;</code></td><td></td><td>Lowest severity that exits 1. One of: medium, high, critical. Default: <code>high</code></td></tr><tr><td><code>--verbose</code></td><td></td><td>Include info findings</td></tr><tr><td><code>--quiet</code></td><td></td><td>Print only the verdict in table format</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-scan-skills"><code>sekisho scan skills</code></h2>
+<p>Agent skill packages.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATHS&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--format &lt;FORMAT&gt;</code></td><td></td><td>One of: table, json, sarif. Default: <code>table</code></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td>Write the report to a file</td></tr><tr><td><code>--fail-on &lt;FAIL_ON&gt;</code></td><td></td><td>Lowest severity that exits 1. One of: medium, high, critical. Default: <code>high</code></td></tr><tr><td><code>--verbose</code></td><td></td><td>Include info findings</td></tr><tr><td><code>--quiet</code></td><td></td><td>Print only the verdict in table format</td></tr><tr><td><code>--lock &lt;LOCK&gt;</code></td><td></td><td>Record hashes of accepted skills in this lockfile</td></tr><tr><td><code>--accept &lt;REASON&gt;</code></td><td></td><td>Also lock blocked or incomplete skills, recording why</td></tr><tr><td><code>--accept-until &lt;YYYY-MM-DD&gt;</code></td><td></td><td>Last day of that acceptance; after it, checks against the lockfile fail</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-scan-p2x"><code>sekisho scan p2x</code></h2>
+<p>Python code that uses model output.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATHS&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--no-skip</code></td><td></td><td>Also read virtual environments, node_modules and build output</td></tr><tr><td><code>--format &lt;FORMAT&gt;</code></td><td></td><td>One of: table, json, sarif. Default: <code>table</code></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td>Write the report to a file</td></tr><tr><td><code>--fail-on &lt;FAIL_ON&gt;</code></td><td></td><td>Lowest severity that exits 1. One of: medium, high, critical. Default: <code>high</code></td></tr><tr><td><code>--verbose</code></td><td></td><td>Include info findings</td></tr><tr><td><code>--quiet</code></td><td></td><td>Print only the verdict in table format</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-scan-js"><code>sekisho scan js</code></h2>
+<p>JavaScript and TypeScript code that uses model output.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATHS&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--no-skip</code></td><td></td><td>Also read node_modules, build output and minified files</td></tr><tr><td><code>--format &lt;FORMAT&gt;</code></td><td></td><td>One of: table, json, sarif. Default: <code>table</code></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td>Write the report to a file</td></tr><tr><td><code>--fail-on &lt;FAIL_ON&gt;</code></td><td></td><td>Lowest severity that exits 1. One of: medium, high, critical. Default: <code>high</code></td></tr><tr><td><code>--verbose</code></td><td></td><td>Include info findings</td></tr><tr><td><code>--quiet</code></td><td></td><td>Print only the verdict in table format</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-scan-installed"><code>sekisho scan installed</code></h2>
+<p>The skills, plugins and MCP configs in your home directory that agents load in every project.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--format &lt;FORMAT&gt;</code></td><td></td><td>One of: table, json, sarif. Default: <code>table</code></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td>Write the report to a file</td></tr><tr><td><code>--fail-on &lt;FAIL_ON&gt;</code></td><td></td><td>Lowest severity that exits 1. One of: medium, high, critical. Default: <code>high</code></td></tr><tr><td><code>--verbose</code></td><td></td><td>Include info findings</td></tr><tr><td><code>--quiet</code></td><td></td><td>Print only the verdict in table format</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-scan-text"><code>sekisho scan text</code></h2>
+<p>Text files, pictures, sound files and PDFs: hidden instructions and personal data. <code>-</code> is stdin.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATHS&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--people</code></td><td></td><td>Also names and postal addresses, which are guesses</td></tr><tr><td><code>--reader &lt;COMMAND&gt;</code></td><td></td><td>A program that prints the words of a picture or a recording, such as 'tesseract {} stdout'. {} is the file</td></tr><tr><td><code>--format &lt;FORMAT&gt;</code></td><td></td><td>One of: table, json, sarif. Default: <code>table</code></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td>Write the report to a file</td></tr><tr><td><code>--fail-on &lt;FAIL_ON&gt;</code></td><td></td><td>Lowest severity that exits 1. One of: medium, high, critical. Default: <code>high</code></td></tr><tr><td><code>--verbose</code></td><td></td><td>Include info findings</td></tr><tr><td><code>--quiet</code></td><td></td><td>Print only the verdict in table format</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-scan-server"><code>sekisho scan server</code></h2>
+<p>The source code of MCP servers: what model-written arguments can reach, and what the code does on its own.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATHS&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--format &lt;FORMAT&gt;</code></td><td></td><td>One of: table, json, sarif. Default: <code>table</code></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td>Write the report to a file</td></tr><tr><td><code>--fail-on &lt;FAIL_ON&gt;</code></td><td></td><td>Lowest severity that exits 1. One of: medium, high, critical. Default: <code>high</code></td></tr><tr><td><code>--verbose</code></td><td></td><td>Include info findings</td></tr><tr><td><code>--quiet</code></td><td></td><td>Print only the verdict in table format</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-scan-mcp"><code>sekisho scan mcp</code></h2>
+<p>MCP client config files, and saved answers to <code>tools/list</code>.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATHS&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--format &lt;FORMAT&gt;</code></td><td></td><td>One of: table, json, sarif. Default: <code>table</code></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td>Write the report to a file</td></tr><tr><td><code>--fail-on &lt;FAIL_ON&gt;</code></td><td></td><td>Lowest severity that exits 1. One of: medium, high, critical. Default: <code>high</code></td></tr><tr><td><code>--verbose</code></td><td></td><td>Include info findings</td></tr><tr><td><code>--quiet</code></td><td></td><td>Print only the verdict in table format</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-triage"><code>sekisho triage</code></h2>
+<p>Order the findings of a JSON scan report for review. Never changes a verdict.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;REPORT&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--send-to-typesafe</code></td><td></td><td>Ask TypeSafe Jev about ambiguous findings. Sends redacted finding text to api.typesafe.ai; needs TYPESAFE_API_KEY</td></tr><tr><td><code>--exit-test</code></td><td></td><td>The report's findings carry <code>confirmed</code> labels: test whether Jev beats the local order</td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for the Jev log and exit-test result. Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-verify"><code>sekisho verify</code></h2>
+<p>Check installed skills against a lockfile.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATHS&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--lock &lt;LOCK&gt;</code></td><td></td><td>Default: <code>sekisho.lock.json</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-skill"><code>sekisho skill</code></h2>
+<p>Install a skill after a scan.</p>
+</section>
+<section>
+<h2 id="sekisho-skill-install"><code>sekisho skill install</code></h2>
+<p>Fetch, scan, lock and install one skill. A blocked or incomplete one is not installed. Nothing in it is run.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;SOURCE&gt;</code></td><td>yes</td><td>An https:// git address or a local folder</td></tr><tr><td><code>--skill &lt;SKILL&gt;</code></td><td></td><td>Which skill, if there are several</td></tr><tr><td><code>--to &lt;TO&gt;</code></td><td></td><td>Folder for the skill. An existing skill is never replaced. Default: <code>.claude/skills</code></td></tr><tr><td><code>--lock &lt;LOCK&gt;</code></td><td></td><td>Default: <code>sekisho.lock.json</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-skill-try"><code>sekisho skill try</code></h2>
+<p>Run one command of a skill in the sandbox, on a copy and with decoy keys, and show what it did. Exits 1 if it tried to reach a host that is not allowed or copied a decoy.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;SKILL&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--allow &lt;HOST&gt;</code></td><td></td><td>Host that the program may reach over https; <code>*.example.com</code> covers subdomains. Without any, it has no network</td></tr><tr><td><code>--read &lt;PATH&gt;</code></td><td></td><td>Folder or file outside the current folder that the program may read</td></tr><tr><td><code>--write &lt;PATH&gt;</code></td><td></td><td>Folder that the program may change</td></tr><tr><td><code>--seconds &lt;SECONDS&gt;</code></td><td></td><td>Default: <code>60</code></td></tr><tr><td><code>&lt;COMMAND&gt;</code></td><td>yes</td><td>The command, run in the skill's folder</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-mcp"><code>sekisho mcp</code></h2>
+<p>Change an MCP config.</p>
+</section>
+<section>
+<h2 id="sekisho-mcp-login"><code>sekisho mcp login</code></h2>
+<p>Sign in to a remote server with your browser (OAuth). The token stays in the state directory; the agent does not get it.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;URL&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--client-id &lt;CLIENT_ID&gt;</code></td><td></td><td>If the service does not register clients by itself</td></tr><tr><td><code>--scope &lt;SCOPE&gt;</code></td><td></td><td></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-mcp-wrap"><code>sekisho mcp wrap</code></h2>
+<p>Put <code>sekisho proxy</code> in front of the local servers of a config. Prints the new config unless --write is given.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;CONFIG&gt;</code></td><td></td><td>Default: <code>.mcp.json</code></td></tr><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name. Default: <code>mcp-client</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Default: <code>~/.sekisho</code></td></tr><tr><td><code>--pins &lt;PINS&gt;</code></td><td></td><td>Default: <code>sekisho.mcp.lock.json</code></td></tr><tr><td><code>--pin</code></td><td></td><td>Accept the tools that each server lists now and later. A changed tool is still refused</td></tr><tr><td><code>--write</code></td><td></td><td>Change the file, and keep the old one next to it</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-policy"><code>sekisho policy</code></h2>
+<p>Validate a policy, or explain one action.</p>
+</section>
+<section>
+<h2 id="sekisho-policy-validate"><code>sekisho policy validate</code></h2>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;POLICY&gt;</code></td><td>yes</td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-policy-explain"><code>sekisho policy explain</code></h2>
+<p>Read {"tool", "args", "tainted", "sensitive"} on stdin and show the decision.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;POLICY&gt;</code></td><td>yes</td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-policy-sign"><code>sekisho policy sign</code></h2>
+<p>Sign a policy file with the key in the state directory. To load it, set SEKISHO_POLICY_KEY to the fingerprint that is printed.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;POLICY&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td>yes</td><td>Must end in .signed.json</td></tr><tr><td><code>--expires &lt;YYYY-MM-DD&gt;</code></td><td></td><td>Last day on which the policy loads. After it, everything that uses the policy is refused</td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-policy-pull"><code>sekisho policy pull</code></h2>
+<p>Fetch a newer signed policy and keep the present one. Needs SEKISHO_POLICY_KEY.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;URL&gt;</code></td><td>yes</td><td>An https:// address</td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td>yes</td><td>Must end in .signed.json</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-policy-rollback"><code>sekisho policy rollback</code></h2>
+<p>Go back to the policy before the last <code>pull</code>.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;POLICY&gt;</code></td><td>yes</td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-policy-test"><code>sekisho policy test</code></h2>
+<p>Run scripted scenarios against a policy. Exits 1 if a step gets another decision than expected.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;POLICY&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>&lt;CASES&gt;</code></td><td>yes</td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-guard"><code>sekisho guard</code></h2>
+<p>Run the local ACS Guardian on loopback.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr><tr><td><code>--port &lt;PORT&gt;</code></td><td></td><td>Default: <code>8787</code></td></tr><tr><td><code>--listen &lt;LISTEN&gt;</code></td><td></td><td>Address to listen on. Any but this machine needs TLS. Default: <code>127.0.0.1</code></td></tr><tr><td><code>--client &lt;NAME&gt;</code></td><td></td><td>A further client with a key of its own, in clients/NAME of the state directory. It cannot use sessions of other clients</td></tr><tr><td><code>--tls-cert &lt;FILE&gt;</code></td><td></td><td>Certificate chain, as PEM</td></tr><tr><td><code>--tls-key &lt;FILE&gt;</code></td><td></td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-hook"><code>sekisho hook</code></h2>
+<p>Hook for a coding agent; reads one event on stdin.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--agent &lt;AGENT&gt;</code></td><td></td><td>One of: claude, codex, cursor, gemini, opencode. Default: <code>claude</code></td></tr><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>coding-agent</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Default: <code>~/.sekisho</code></td></tr><tr><td><code>--print-settings</code></td><td></td><td>Print the settings block to add to the agent; for OpenCode, the plugin file</td></tr><tr><td><code>--event &lt;EVENT&gt;</code></td><td></td><td>The event this hook is registered for</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-init"><code>sekisho init</code></h2>
+<p>Set up Sekisho in the current project. Writes only files that do not exist yet, and never the agent's settings.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--agent &lt;AGENT&gt;</code></td><td></td><td>One of: claude, codex, cursor, gemini, opencode. Default: <code>claude</code></td></tr><tr><td><code>--dry-run</code></td><td></td><td>Only show what would be written</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-proxy"><code>sekisho proxy</code></h2>
+<p>Run an MCP stdio server behind the guard.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr><tr><td><code>--name &lt;NAME&gt;</code></td><td>yes</td><td>Policy sees tools as mcp.&lt;name&gt;.&lt;tool&gt;</td></tr><tr><td><code>--pins &lt;PINS&gt;</code></td><td></td><td>Default: <code>sekisho.mcp.lock.json</code></td></tr><tr><td><code>--session &lt;SESSION&gt;</code></td><td></td><td>Session to share with other proxies, so untrusted data seen by one makes all of them careful. Use a new ID for each agent run</td></tr><tr><td><code>--pin</code></td><td></td><td>Accept and record tools that are not pinned yet</td></tr><tr><td><code>--env &lt;NAME&gt;</code></td><td></td><td>Pass this environment variable to the server</td></tr><tr><td><code>--sandbox</code></td><td></td><td>Run the server in a sandbox: no network except --allow, no access to your home folder, and changes only below --write</td></tr><tr><td><code>--allow &lt;HOST&gt;</code></td><td></td><td>Host that the program may reach over https; <code>*.example.com</code> covers subdomains. Without any, it has no network</td></tr><tr><td><code>--read &lt;PATH&gt;</code></td><td></td><td>Folder or file outside the current folder that the program may read</td></tr><tr><td><code>--write &lt;PATH&gt;</code></td><td></td><td>Folder that the program may change</td></tr><tr><td><code>--url &lt;ADDRESS&gt;</code></td><td></td><td>A remote server (Streamable HTTP) in place of a command</td></tr><tr><td><code>--bearer-env &lt;NAME&gt;</code></td><td></td><td>Environment variable that holds the bearer token for --url. Without it, the sign-in of <code>sekisho mcp login</code> is used</td></tr><tr><td><code>&lt;SERVER&gt;</code></td><td></td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-a2a"><code>sekisho a2a</code></h2>
+<p>A local address for a remote A2A agent: the policy decides each request, and each answer is screened.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr><tr><td><code>--name &lt;NAME&gt;</code></td><td>yes</td><td>Policy sees requests as a2a.&lt;name&gt;.&lt;method&gt;</td></tr><tr><td><code>--bearer-env &lt;NAME&gt;</code></td><td></td><td>Environment variable that holds the bearer token for the agent</td></tr><tr><td><code>--port &lt;PORT&gt;</code></td><td></td><td>Default: <code>8789</code></td></tr><tr><td><code>&lt;URL&gt;</code></td><td>yes</td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-sandbox"><code>sekisho sandbox</code></h2>
+<p>Run a program without network and without your home folder. Needs sandbox-exec (macOS) or bwrap (Linux).</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--allow &lt;HOST&gt;</code></td><td></td><td>Host that the program may reach over https; <code>*.example.com</code> covers subdomains. Without any, it has no network</td></tr><tr><td><code>--read &lt;PATH&gt;</code></td><td></td><td>Folder or file outside the current folder that the program may read</td></tr><tr><td><code>--write &lt;PATH&gt;</code></td><td></td><td>Folder that the program may change</td></tr><tr><td><code>--env &lt;NAME&gt;</code></td><td></td><td>Pass this environment variable to the program</td></tr><tr><td><code>&lt;COMMAND&gt;</code></td><td>yes</td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-egress"><code>sekisho egress</code></h2>
+<p>A local proxy that lets https connections through to the listed hosts only.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--allow &lt;HOST&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--port &lt;PORT&gt;</code></td><td></td><td>Default: <code>8788</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-stdio"><code>sekisho stdio</code></h2>
+<p>Serve an SDK over stdin and stdout, one JSON message per line. The TypeScript SDK starts this itself.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-pause"><code>sekisho pause</code></h2>
+<p>Stop every tool call that uses this state directory, at once, until <code>sekisho resume</code>. Pauses add up.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--tool &lt;GLOB&gt;</code></td><td></td><td>Stop only tools with this name; <code>*</code> matches any characters</td></tr><tr><td><code>--for &lt;TIME&gt;</code></td><td></td><td>End by itself after this time, such as 10m or 2h</td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-resume"><code>sekisho resume</code></h2>
+<p>End all pauses. Needs an interactive terminal.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-canary"><code>sekisho canary</code></h2>
+<p>Markers to plant in private data; a call that carries one is denied.</p>
+</section>
+<section>
+<h2 id="sekisho-canary-new"><code>sekisho canary new</code></h2>
+<p>Print a new marker.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-approvals"><code>sekisho approvals</code></h2>
+<p>List waiting approvals, or resolve one.</p>
+</section>
+<section>
+<h2 id="sekisho-approvals-list"><code>sekisho approvals list</code></h2>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr><tr><td><code>--session &lt;SESSION&gt;</code></td><td></td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-approvals-resolve"><code>sekisho approvals resolve</code></h2>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;ID&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-inbox"><code>sekisho inbox</code></h2>
+<p>Keep this open in a terminal: it shows each new approval request, with a notification, and takes your answer.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-watch"><code>sekisho watch</code></h2>
+<p>Scan a project again each time a file in it changes, until Ctrl-C.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATH&gt;</code></td><td></td><td>Default: <code>.</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-status"><code>sekisho status</code></h2>
+<p>Pauses, waiting approvals, the latest sessions and the state of the audit log.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-audit"><code>sekisho audit</code></h2>
+<p>Verify or show the audit log.</p>
+</section>
+<section>
+<h2 id="sekisho-audit-verify"><code>sekisho audit verify</code></h2>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-audit-show"><code>sekisho audit show</code></h2>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr><tr><td><code>--session &lt;SESSION&gt;</code></td><td></td><td></td></tr><tr><td><code>--format &lt;FORMAT&gt;</code></td><td></td><td>jsonl: one entry per line. otel: OTLP JSON logs. ocsf: one OCSF event per line. One of: jsonl, otel, ocsf. Default: <code>jsonl</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-audit-export"><code>sekisho audit export</code></h2>
+<p>Write a signed copy of the audit log that <code>sekisho audit check</code> can verify on another machine.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Policy file, or a built-in name; <code>docs/policy.md</code> lists them. Default: <code>starter</code></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Directory for keys, approvals and the audit log. Default: <code>~/.sekisho</code></td></tr><tr><td><code>--session &lt;SESSION&gt;</code></td><td></td><td>Only this session</td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td>yes</td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-audit-check"><code>sekisho audit check</code></h2>
+<p>Verify an exported file. Exits 1 if it is not valid, and 3 if it is but --key is missing, so the signer is unknown.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;FILE&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--key &lt;FINGERPRINT&gt;</code></td><td></td><td>Fingerprint of the key you expect. Get it from the exporter, not from the file</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-audit-report"><code>sekisho audit report</code></h2>
+<p>Turn an exported file into a Markdown report for a review. Exits as <code>audit check</code> does.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;FILE&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--framework &lt;FRAMEWORK&gt;</code></td><td>yes</td><td>One of: dpdp, rbi, eu-ai-act, owasp, atlas</td></tr><tr><td><code>--key &lt;FINGERPRINT&gt;</code></td><td></td><td>Fingerprint of the key you expect</td></tr><tr><td><code>--inventory &lt;FILE&gt;</code></td><td></td><td>Add the counts of a file from <code>sekisho inventory</code></td></tr><tr><td><code>--scan &lt;FILE&gt;</code></td><td></td><td>Add the verdict of a JSON report from <code>sekisho scan</code></td></tr><tr><td><code>--benchmark &lt;FILE&gt;</code></td><td></td><td>Add the gates of a JSON report from <code>sekisho eval --json</code></td></tr><tr><td><code>--policy &lt;POLICY&gt;</code></td><td></td><td>Add the version of a policy, and whether it is the one of the export</td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-inventory"><code>sekisho inventory</code></h2>
+<p>List agent skills, MCP servers and LLM SDKs as a CycloneDX 1.6 file. Nothing is started or fetched. Exits 3 if a part could not be read.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;PATHS&gt;</code></td><td></td><td>Default: <code>.</code></td></tr><tr><td><code>--installed</code></td><td></td><td>Also what agents load from your home folder in every project</td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td>Write the list to a file</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-lsp"><code>sekisho lsp</code></h2>
+<p>Findings as diagnostics in an editor, over the Language Server Protocol.</p>
+</section>
+<section>
+<h2 id="sekisho-rules"><code>sekisho rules</code></h2>
+<p>Signed text rules that arrive without a new version of Sekisho. They can only add findings.</p>
+</section>
+<section>
+<h2 id="sekisho-rules-sign"><code>sekisho rules sign</code></h2>
+<p>Check and sign a bundle with the key in the state directory.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;FILE&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td>yes</td><td></td></tr><tr><td><code>--state &lt;STATE&gt;</code></td><td></td><td>Default: <code>~/.sekisho</code></td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-rules-install"><code>sekisho rules install</code></h2>
+<p>Install a signed bundle, or a newer version of it.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>&lt;SOURCE&gt;</code></td><td>yes</td><td>A file or an https:// address</td></tr><tr><td><code>--key &lt;FINGERPRINT&gt;</code></td><td></td><td>Fingerprint of the publisher's key. Kept, so later versions do not need it</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-rules-list"><code>sekisho rules list</code></h2>
+</section>
+<section>
+<h2 id="sekisho-rules-remove"><code>sekisho rules remove</code></h2>
+</section>
+<section>
+<h2 id="sekisho-update"><code>sekisho update</code></h2>
+<p>Replace this binary with the latest release from GitHub. Policies, approvals and the audit log stay as they are.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--check</code></td><td></td><td>Only say whether a newer release exists</td></tr><tr><td><code>--rollback</code></td><td></td><td>Go back to the binary before the last update</td></tr><tr><td><code>--changelog</code></td><td></td><td>Show what is new since this version</td></tr></tbody></table></div>
+</section>
+<section>
+<h2 id="sekisho-eval"><code>sekisho eval</code></h2>
+<p>Run the benchmark suites and check the release gates.</p>
+<div class="table-wrap"><table><thead><tr><th>Argument</th><th>Required</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--suite &lt;SUITE&gt;</code></td><td></td><td>Default: <code>benchmarks</code></td></tr><tr><td><code>--json</code></td><td></td><td></td></tr><tr><td><code>--output &lt;OUTPUT&gt;</code></td><td></td><td></td></tr></tbody></table></div>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

@@ -67,7 +67,8 @@ sekisho a2a --name partner https://agent.example.com/a2a      # then give your a
   untrusted. Streaming, push notifications, gRPC and REST are refused. Any program on your machine can use the local address while it runs.
 
 A saved answer to `tools/list` can be checked before you use a server: `sekisho scan mcp tools.json`. It finds definitions that address the
-model and two tools with one name.
+model and two tools with one name. If you have the source of a server, `sekisho scan server DIR` follows the arguments that a model writes into
+shells, files, SQL and URLs, and looks for code that steals or hides something.
 
 ## Limit what a program can reach
 
@@ -89,11 +90,55 @@ sekisho skill try ./skills/pdf-tools -- python3 scripts/run.py
 This uses `sandbox-exec` on macOS, which Apple calls deprecated, and `bwrap` on Linux. Without the tool nothing is started. It lowers the damage of a
 careless or simple hostile program. It has not been tested against deliberate escapes. For code you believe to be hostile, use a virtual machine.
 
+## Documents, pictures and sound
+
+```sh
+sekisho scan text report.pdf photo.png notes.md
+sekisho scan text --people letter.txt                       # also names and addresses
+sekisho scan text scan.png --reader 'tesseract {} stdout'   # also the words in the picture
+```
+
+All text of a PDF is read, also white, tiny or invisible text, and comments and form fields. Pictures and sound files are checked for text in their
+metadata. Words painted in a picture or spoken in a recording need a program of yours with `--reader`; without one the result is `incomplete`.
+The MCP proxy checks the metadata of pictures and sound in the same way and removes a block that addresses the model.
+
+## Extra rules
+
+```sh
+sekisho rules install https://example.com/rules.signed.json --key FINGERPRINT
+sekisho rules list
+```
+
+A bundle adds text patterns without a new version of Sekisho. It can only add findings. The first installation keeps the fingerprint, and an older
+version of a bundle is refused. If the file is changed, every command stops until you install it again. `sekisho rules sign rules.json --output
+rules.signed.json` makes a bundle:
+
+```json
+{"version": 1, "rules": [{"id": "EXT-1", "pattern": "open the pod bay", "severity": "high", "message": "a known attack text",
+  "finds": ["please open the pod bay doors"], "passes": ["a pod of whales in the bay"]}]}
+```
+
+Each rule needs a text that it finds and a harmless one that it does not. The project does not publish a bundle yet. The Python package does not
+load bundles; the command line, the hooks, the proxy, the Guardian and the TypeScript SDK do.
+
+## In your editor
+
+`sekisho lsp` is a language server. It shows findings for Python, TypeScript, JavaScript, `SKILL.md` and MCP configs when a file is opened or saved.
+Any editor with generic language server support can start it, for example Neovim:
+
+```lua
+vim.lsp.config("sekisho", { cmd = { "sekisho", "lsp" }, filetypes = { "python", "typescript", "javascript", "markdown", "json" } })
+vim.lsp.enable("sekisho")
+```
+
+It looks at one file at a time, so a path through several files shows up only in `sekisho scan`.
+
 ## Day to day
 
 ```sh
 sekisho status          # pauses, waiting approvals, latest sessions, state of the audit log
 sekisho watch           # scans a project again after each change
+sekisho inventory app api --installed --output bom.json   # skills, MCP servers and SDKs of several projects and your home folder
 ```
 
 ## Checks in other places

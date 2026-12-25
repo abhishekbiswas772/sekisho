@@ -37,6 +37,7 @@ so `./workspace` in `starter` depends on where you run it. Use your own file for
 | `data` | `default: redact`, `secret: block` | Per data type: `allow`, `redact`, `block` |
 | `skills_lockfile` | none | Lockfile that skill loads are checked against. Without it, the Claude Code hook uses the `sekisho.lock.json` of the project that holds the skill, if there is one |
 | `max_steps`, `max_calls_per_minute`, `max_repeats`, `on_limit` | none | Session limits, see [limits](limits.md) |
+| `classifier` | none | A local classifier for text, see [below](#a-local-classifier) |
 | `memory_write` | see [evidence](evidence.md) | Decision for a write to an agent's memory |
 | `tools` | none | See below |
 
@@ -120,3 +121,18 @@ sekisho policy test policy.yaml cases.yaml
 
 A step either screens content (`inspect` and `channel`) or asks for an action (`tool` and `args`). The steps of one case share a session.
 No tool runs.
+
+## A local classifier
+
+The text rules miss attacks that they were not written for. A model on your own machine can look at the same content as well:
+
+```yaml
+classifier: {url: "http://127.0.0.1:8790/", threshold: 0.9}
+```
+
+Sekisho sends `{"texts": [...]}` by POST and expects `{"scores": [...]}`, one number from 0 to 1 for each text. At or above the threshold the content
+is withheld. A low score changes nothing: whatever the rules refuse stays refused. If the classifier gives no usable answer within 10 seconds, the
+content is withheld too, so keep it running.
+
+Only a numeric loopback address is accepted, so content does not leave the machine. Texts under 20 characters and your own messages are not sent.
+Sekisho ships no model. `examples/classifier.py` serves one from Hugging Face; it was not measured with a real model here.
