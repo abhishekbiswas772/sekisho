@@ -9,14 +9,14 @@
 | Container | `docker build -f packaging/Dockerfile -t sekisho .` | Not published; build it yourself |
 | Homebrew | `packaging/sekisho.rb` | A formula for your own tap. There is no public tap yet |
 
-The script installs to `~/.local/bin`. `VERSION=0.3.0` picks a release and `DIR=/path` another folder. Read it before you run it.
+The script installs to `~/.local/bin`. `VERSION=0.4.0` picks a release and `DIR=/path` another folder. Read it before you run it.
 
 ## Update
 
 ```sh
 sekisho update --changelog        # what is new since your version
 sekisho update                    # the latest release
-sekisho update --version 0.3.0    # this release, also if it is older
+sekisho update --version 0.4.0    # this release, also if it is older
 sekisho update --rollback         # the binary before the last update
 ```
 

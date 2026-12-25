@@ -12,13 +12,13 @@
 <section>
 <h2 id="install">Install</h2>
 <div class="table-wrap"><table><thead><tr><th>Way</th><th>Command</th><th>State</th></tr></thead><tbody><tr><td>Script</td><td><code>sh packaging/install.sh</code></td><td>Checks the checksum, and the build attestation if the GitHub CLI is signed in</td></tr><tr><td>Source</td><td><code>cargo install --locked --git https://github.com/abhishekbiswas772/sekisho sekisho</code></td><td></td></tr><tr><td>Container</td><td><code>docker build -f packaging/Dockerfile -t sekisho .</code></td><td>Not published; build it yourself</td></tr><tr><td>Homebrew</td><td><code>packaging/sekisho.rb</code></td><td>A formula for your own tap. There is no public tap yet</td></tr></tbody></table></div>
-<p>The script installs to <code>~/.local/bin</code>. <code>VERSION=0.3.0</code> picks a release and <code>DIR=/path</code> another folder. Read it before you run it.</p>
+<p>The script installs to <code>~/.local/bin</code>. <code>VERSION=0.4.0</code> picks a release and <code>DIR=/path</code> another folder. Read it before you run it.</p>
 </section>
 <section>
 <h2 id="update">Update</h2>
 <pre><code class="language-sh">sekisho update --changelog        # what is new since your version
 sekisho update                    # the latest release
-sekisho update --version 0.3.0    # this release, also if it is older
+sekisho update --version 0.4.0    # this release, also if it is older
 sekisho update --rollback         # the binary before the last update</code></pre>
 <p>The old binary is kept next to the new one as <code>sekisho.previous</code>. An older version may not read a policy with newer keys.</p>
 </section>

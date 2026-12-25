@@ -2435,7 +2435,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -2468,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "hex",
@@ -2484,7 +2484,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-guard"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-p2x"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "regex",
  "ruff_python_ast",
@@ -2523,7 +2523,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-p2x-js"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-py"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "pyo3",
  "sekisho-core",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "sekisho-skills"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hex",
  "regex",
