@@ -250,6 +250,9 @@ enum Command {
         #[arg(long)]
         output: Option<PathBuf>,
     },
+    /// The command reference as Markdown
+    #[command(hide = true)]
+    Reference,
     /// Findings as diagnostics in an editor, over the Language Server Protocol
     Lsp,
     /// Signed text rules that arrive without a new version of Sekisho. They can only add findings
@@ -890,6 +893,45 @@ fn display(action: &Value) -> Result<String> {
     Ok(text.chars().map(|c| if c == '\n' || (' '..='~').contains(&c) { c.to_string() } else { c.escape_unicode().to_string() }).collect())
 }
 
+fn reference(command: &clap::Command, parent: &str, out: &mut String) {
+    let name = format!("{parent}{}", command.get_name());
+    let about = command.get_about().map(ToString::to_string).unwrap_or_default();
+    if !parent.is_empty() {
+        *out += &format!("\n## `{name}`\n\n");
+        if !about.is_empty() {
+            *out += &format!("{about}.\n\n").replace("..\n", ".\n");
+        }
+    }
+    let rows: Vec<_> = command
+        .get_arguments()
+        .filter(|a| !a.is_hide_set() && !matches!(a.get_id().as_str(), "help" | "version"))
+        .map(|a| {
+            let value = a.get_value_names().map(|v| v.join(" ")).filter(|_| a.get_action().takes_values());
+            let shown = match (a.get_long(), value) {
+                (Some(long), Some(value)) => format!("--{long} <{value}>"),
+                (Some(long), None) => format!("--{long}"),
+                (None, value) => format!("<{}>", value.unwrap_or_default()),
+            };
+            let mut facts: Vec<String> = a.get_help().map(ToString::to_string).into_iter().collect();
+            let choices: Vec<_> = a.get_possible_values().iter().filter(|_| a.get_action().takes_values()).map(|v| v.get_name().to_string()).collect();
+            if !choices.is_empty() {
+                facts.push(format!("One of: {}", choices.join(", ")));
+            }
+            let default: Vec<_> = a.get_default_values().iter().map(|v| v.to_string_lossy().into_owned()).collect();
+            if !default.is_empty() && a.get_action().takes_values() {
+                facts.push(format!("Default: `{}`", default.join(" ")));
+            }
+            format!("| `{shown}` | {} | {} |\n", if a.is_required_set() { "yes" } else { "" }, facts.join(". ").replace('|', "\\|"))
+        })
+        .collect();
+    if !parent.is_empty() && !rows.is_empty() {
+        *out += &format!("| Argument | Required | Meaning |\n|---|---|---|\n{}", rows.concat());
+    }
+    for sub in command.get_subcommands().filter(|c| !c.is_hide_set() && c.get_name() != "help") {
+        reference(sub, &format!("{name} "), out);
+    }
+}
+
 fn run(command: Command) -> Result<i32> {
     if !matches!(command, Command::Rules(_)) {
         rules::load()?;
@@ -1122,6 +1164,12 @@ fn run(command: Command) -> Result<i32> {
             report::run(&file, framework, key.as_deref(), &extras, output.as_deref())
         }
         Command::Inventory { paths, installed, output } => inventory::run(&paths, installed, output.as_deref()),
+        Command::Reference => {
+            let mut out = String::from("# Command reference\n\nMade from the program itself by `sekisho reference`. Each command also has `--help`.\n");
+            reference(&<Cli as clap::CommandFactory>::command(), "", &mut out);
+            print!("{out}");
+            Ok(0)
+        }
         Command::Lsp => lsp::run(std::io::stdin().lock(), std::io::stdout().lock()),
         Command::Rules(RulesCommand::Sign { file, output, state }) => rules::sign(&file, &output, open("starter", &state)?.dir()),
         Command::Rules(RulesCommand::Install { source, key }) => rules::install(&source, key.as_deref()),

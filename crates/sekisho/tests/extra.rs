@@ -41,6 +41,11 @@ fn signed_rules_add_findings_and_never_go_back() {
     let out = scan();
     assert!(out.status.code() == Some(1) && both(&out).contains("EXT-1"), "{out:?}");
     assert!(both(&install(&["r1.signed.json"])).contains("older than"));
+    let empty = json!({"version": 9, "rules": []}).to_string();
+    put("empty.json", &empty);
+    let out = sekisho(dir.path(), &["rules", "sign", "empty.json", "--output", "empty.signed.json", "--state", "someone-else"]);
+    let other = both(&out).split("fingerprint: ").nth(1).unwrap().trim().to_string();
+    assert!(both(&install(&["empty.signed.json", "--key", &other])).contains("terminal"), "an agent cannot change the publisher");
     assert!(both(&sekisho(dir.path(), &["rules", "list"])).contains("version 2"));
     assert!(both(&sekisho(dir.path(), &["rules", "remove"])).contains("terminal"), "an agent cannot remove rules");
 
@@ -88,6 +93,13 @@ fn server_code_and_several_projects() {
     assert!(out.status.code() == Some(1) && both(&out).contains("SEK-P2X-CMD") && !both(&out).contains("SKILL.md"), "{out:?}");
     let out = sekisho(dir.path(), &["scan", "server", "two"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
+#[test]
+fn the_command_reference_is_up_to_date() {
+    let out = sekisho(Path::new("."), &["reference"]);
+    let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/commands.md")).unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout) == page, "run `cargo run -- reference > docs/commands.md`, then .github/scripts/build-docs.py");
 }
 
 #[test]

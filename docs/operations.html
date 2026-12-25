@@ -7,7 +7,7 @@
 <!-- Generated from docs/operations.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
 <header class="hero short"><h1>Install, update and run</h1>
 <p>Installing, updating, installed skills, MCP servers, other CI systems and services.</p></header>
-<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html" aria-current="page">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html" aria-current="page">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="commands.html">Commands</a><a href="migration.html">Migration</a><a href="hindi.html">हिंदी</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
 <main class="doc">
 <section>
 <h2 id="install">Install</h2>
@@ -42,7 +42,7 @@ sekisho mcp wrap .mcp.json --write    # changes it, and keeps the old one as .mc
 sekisho proxy --name example --url https://mcp.example.com/mcp
 sekisho a2a --name partner https://agent.example.com/a2a      # then give your agent http://127.0.0.1:8789</code></pre>
 <ul><li><strong>Remote MCP</strong> uses Streamable HTTP. Pins, policy and screening are the same as for a local server. Messages that a server sends outside the answer to a request are not fetched, and the older HTTP+SSE transport is not supported.</li><li><strong>Sign-in</strong> is OAuth with PKCE. The token is saved in <code>~/.sekisho/mcp-login</code>, readable only by you, and sent only to that server. The agent does not get it, but a program that runs as your user could read the file. <code>--bearer-env NAME</code> takes a token from a variable instead.</li><li><strong>A2A</strong> covers JSON-RPC requests for messages and tasks. The policy sees them as <code>a2a.partner.message/send</code> and so on, and the answers count as untrusted. Streaming, push notifications, gRPC and REST are refused. Any program on your machine can use the local address while it runs.</li></ul>
-<p>A saved answer to <code>tools/list</code> can be checked before you use a server: <code>sekisho scan mcp tools.json</code>. It finds definitions that address the model and two tools with one name.</p>
+<p>A saved answer to <code>tools/list</code> can be checked before you use a server: <code>sekisho scan mcp tools.json</code>. It finds definitions that address the model and two tools with one name. If you have the source of a server, <code>sekisho scan server DIR</code> follows the arguments that a model writes into shells, files, SQL and URLs, and looks for code that steals or hides something.</p>
 </section>
 <section>
 <h2 id="limit-what-a-program-can-reach">Limit what a program can reach</h2>
@@ -54,9 +54,33 @@ sekisho skill try ./skills/pdf-tools -- python3 scripts/run.py</code></pre>
 <p>This uses <code>sandbox-exec</code> on macOS, which Apple calls deprecated, and <code>bwrap</code> on Linux. Without the tool nothing is started. It lowers the damage of a careless or simple hostile program. It has not been tested against deliberate escapes. For code you believe to be hostile, use a virtual machine.</p>
 </section>
 <section>
+<h2 id="documents-pictures-and-sound">Documents, pictures and sound</h2>
+<pre><code class="language-sh">sekisho scan text report.pdf photo.png notes.md
+sekisho scan text --people letter.txt                       # also names and addresses
+sekisho scan text scan.png --reader &#x27;tesseract {} stdout&#x27;   # also the words in the picture</code></pre>
+<p>All text of a PDF is read, also white, tiny or invisible text, and comments and form fields. Pictures and sound files are checked for text in their metadata. Words painted in a picture or spoken in a recording need a program of yours with <code>--reader</code>; without one the result is <code>incomplete</code>. The MCP proxy checks the metadata of pictures and sound in the same way and removes a block that addresses the model.</p>
+</section>
+<section>
+<h2 id="extra-rules">Extra rules</h2>
+<pre><code class="language-sh">sekisho rules install https://example.com/rules.signed.json --key FINGERPRINT
+sekisho rules list</code></pre>
+<p>A bundle adds text patterns without a new version of Sekisho. It can only add findings. The first installation keeps the fingerprint, and an older version of a bundle is refused. If the file is changed, every command stops until you install it again. <code>sekisho rules sign rules.json --output rules.signed.json</code> makes a bundle:</p>
+<pre><code class="language-json">{&quot;version&quot;: 1, &quot;rules&quot;: [{&quot;id&quot;: &quot;EXT-1&quot;, &quot;pattern&quot;: &quot;open the pod bay&quot;, &quot;severity&quot;: &quot;high&quot;, &quot;message&quot;: &quot;a known attack text&quot;,
+  &quot;finds&quot;: [&quot;please open the pod bay doors&quot;], &quot;passes&quot;: [&quot;a pod of whales in the bay&quot;]}]}</code></pre>
+<p>Each rule needs a text that it finds and a harmless one that it does not. The project does not publish a bundle yet. The Python package does not load bundles; the command line, the hooks, the proxy, the Guardian and the TypeScript SDK do.</p>
+</section>
+<section>
+<h2 id="in-your-editor">In your editor</h2>
+<p><code>sekisho lsp</code> is a language server. It shows findings for Python, TypeScript, JavaScript, <code>SKILL.md</code> and MCP configs when a file is opened or saved. Any editor with generic language server support can start it, for example Neovim:</p>
+<pre><code class="language-lua">vim.lsp.config(&quot;sekisho&quot;, { cmd = { &quot;sekisho&quot;, &quot;lsp&quot; }, filetypes = { &quot;python&quot;, &quot;typescript&quot;, &quot;javascript&quot;, &quot;markdown&quot;, &quot;json&quot; } })
+vim.lsp.enable(&quot;sekisho&quot;)</code></pre>
+<p>It looks at one file at a time, so a path through several files shows up only in <code>sekisho scan</code>.</p>
+</section>
+<section>
 <h2 id="day-to-day">Day to day</h2>
 <pre><code class="language-sh">sekisho status          # pauses, waiting approvals, latest sessions, state of the audit log
-sekisho watch           # scans a project again after each change</code></pre>
+sekisho watch           # scans a project again after each change
+sekisho inventory app api --installed --output bom.json   # skills, MCP servers and SDKs of several projects and your home folder</code></pre>
 </section>
 <section>
 <h2 id="checks-in-other-places">Checks in other places</h2>

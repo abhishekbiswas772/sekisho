@@ -2,6 +2,7 @@
 //!
 //! Combination is tighten-only: every check may raise the disposition, none may lower it.
 
+use crate::classifier::Classifier;
 use crate::limits::{Budget, Limits};
 use crate::signed;
 use crate::sinks::{self, CommandRules, SinkViolation, SqlDialect};
@@ -404,6 +405,7 @@ struct Raw {
     max_repeats: Option<u64>,
     #[serde(default = "ask")]
     on_limit: Disposition,
+    classifier: Option<Classifier>,
 }
 
 fn ask() -> Disposition {
@@ -444,6 +446,7 @@ pub struct Policy {
     tools: Vec<Tool>,
     skills_lockfile: Option<PathBuf>,
     pub(crate) limits: Limits,
+    pub(crate) classifier: Option<Classifier>,
 }
 
 const BUILT_IN: [(&str, &str); 8] = [
@@ -534,6 +537,9 @@ impl Policy {
         if raw.version != 1 {
             return invalid("version must be 1");
         }
+        if let Some(Err(why)) = raw.classifier.as_ref().map(Classifier::check) {
+            return invalid(why);
+        }
         if [raw.unknown_tool, raw.trifecta, raw.protected_action, raw.on_limit].iter().any(|d| *d < Disposition::Ask) {
             return invalid("unknown_tool, trifecta, protected_action and on_limit must be ask or deny");
         }
@@ -583,6 +589,7 @@ impl Policy {
             data: rules,
             tools,
             limits: Limits { max_steps: raw.max_steps, max_calls_per_minute: raw.max_calls_per_minute, max_repeats: raw.max_repeats, on_limit: raw.on_limit },
+            classifier: raw.classifier,
             skills_lockfile: raw.skills_lockfile.map(|p| base.join(expand_home(&p))),
             base,
         };

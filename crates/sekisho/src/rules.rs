@@ -100,6 +100,10 @@ pub fn install(source: &str, key: Option<&str>) -> Result<i32> {
     let known = std::fs::read_to_string(&key_file).ok();
     let key = key.or(known.as_deref()).context("pass --key with the fingerprint of the publisher; get it another way than the file")?.trim();
     let (version, rules) = compile(&signed::open(KIND, &text, Some(key)).map_err(anyhow::Error::msg)?.content)?;
+    if known.as_deref().is_some_and(|k| k.trim() != key) {
+        // Otherwise an agent could sign an empty bundle with a key of its own and so take the rules away.
+        crate::need_terminal("another publisher needs")?;
+    }
     // Someone who controls the server could otherwise bring back an old bundle with fewer rules.
     if let Ok(Some((old, ..))) = read() {
         ensure!(version >= old, "version {version} is older than the installed version {old}");
