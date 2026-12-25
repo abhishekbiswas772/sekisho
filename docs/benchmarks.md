@@ -1,6 +1,6 @@
 # Benchmark results
 
-Measured with `sekisho eval` on the code after version 0.3.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.
+Measured with `sekisho eval` on version 0.4.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.
 
 "Blind" sets were written separately, and the authors of the detectors did not read them. A set that was measured again after the detectors
 changed is no longer truly blind; the runs column shows this. Expect results on your own data to be closer to the blind sets than to the

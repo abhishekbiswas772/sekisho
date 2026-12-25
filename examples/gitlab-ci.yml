@@ -4,7 +4,7 @@ sekisho:
   stage: test
   image: debian:stable-slim
   variables:
-    SEKISHO_VERSION: "0.3.0"
+    SEKISHO_VERSION: "0.4.0"
     # From SHA256SUMS of that release. The job then does not depend on what the release holds later.
     SEKISHO_SHA256: dd0af9a147e1096fd198d3363fedd4545289021f1cdc0ce6fb64fd776ab67429
   before_script:

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - `sekisho inbox`: a terminal window that shows each approval request with a notification and takes your answer. For agents that cannot ask by themselves.
 - `sekisho scan installed` scans the skills, plugins and MCP servers in your home directory.
@@ -27,6 +27,9 @@
 - `sekisho update --version`, `--rollback` and `--changelog`.
 - JSON Schemas, an install script, a Dockerfile, a Homebrew formula, a GitLab job, a pre-commit hook, and service files for the Guardian.
 - Cursor: a refusal by Sekisho no longer comes back with a warning that it is an injection.
+
+Not proven yet: the sandbox was not tested against deliberate escapes, and OAuth and A2A were tested only against servers written for the tests.
+The state directory of 0.3 keeps working. See [Moving from 0.3](docs/migration.md).
 
 ## 0.3.0
 
