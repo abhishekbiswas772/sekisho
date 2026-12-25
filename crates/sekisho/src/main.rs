@@ -17,12 +17,15 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use sekisho_core::Severity;
 use sekisho_core::finding::{Finding, Verdict, plan, safe, table, to_json, to_sarif, verdict};
-use sekisho_guard::{Guard, Policy, State, load_secret};
+use sekisho_guard::{Guard, Pending, Policy, State, load_secret};
 use sekisho_p2x::Skips;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::io::{IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
 
 #[derive(Parser)]
 #[command(name = "sekisho", version, about = "Local-first injection defense for agents, skills and LLM code.")]
@@ -134,6 +137,11 @@ enum Command {
     Approvals {
         #[command(subcommand)]
         command: ApprovalsCommand,
+    },
+    /// Keep this open in a terminal: it shows each new approval request, with a notification, and takes your answer
+    Inbox {
+        #[command(flatten)]
+        runtime: Runtime,
     },
     /// Verify or show the audit log
     Audit {
@@ -553,8 +561,19 @@ fn resolve(guard: &Guard, id: &str) -> Result<i32> {
         eprintln!("no such pending approval; it may have expired");
         return Ok(1);
     };
-    // An agent with shell access must not be able to approve itself by piping input.
-    ensure!(std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), "approvals need an interactive terminal");
+    need_terminal("approvals need")?;
+    Ok(i32::from(!answer(guard, &waiting)?))
+}
+
+/// An agent with shell access must not be able to approve itself by piping input. For the same reason there is no web page for this.
+fn need_terminal(what: &str) -> Result<()> {
+    ensure!(std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), "{what} an interactive terminal");
+    Ok(())
+}
+
+/// Shows one request and takes the person's answer. False: nothing changed.
+fn answer(guard: &Guard, waiting: &Pending) -> Result<bool> {
+    let id = &waiting.id;
     println!("session {}\naction  {}", safe(&waiting.session, 100), display(&waiting.display)?);
     for reason in &waiting.reasons {
         println!("reason  {}", safe(reason, 500));
@@ -568,13 +587,46 @@ fn resolve(guard: &Guard, id: &str) -> Result<i32> {
         "r" => false,
         _ => {
             println!("no change");
-            return Ok(1);
+            return Ok(false);
         }
     };
     let approver = std::env::var("USER").unwrap_or_else(|_| "operator".into());
     ensure!(guard.resolve(id, approve, &approver)?, "the approval expired while you were reading it");
     println!("{}", if approve { "approved once" } else { "rejected" });
-    Ok(0)
+    Ok(true)
+}
+
+fn inbox(guard: &Guard) -> Result<i32> {
+    need_terminal("the inbox needs")?;
+    println!("Waiting for approval requests in {}. Ctrl-C ends.", guard.dir().display());
+    let mut shown = HashSet::new();
+    loop {
+        let Some(waiting) = guard.pending()?.into_iter().find(|p| !shown.contains(&p.id)) else {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        };
+        println!("\x07");
+        notify();
+        if let Err(problem) = answer(guard, &waiting) {
+            eprintln!("{problem:#}");
+        }
+        shown.insert(waiting.id);
+    }
+}
+
+/// Best effort. The text is fixed, because the action may hold text from an attacker or a secret.
+fn notify() {
+    const TEXT: &str = "An agent waits for your approval. Answer in the sekisho inbox terminal.";
+    let mut command = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("osascript");
+        c.args(["-e", &format!("display notification \"{TEXT}\" with title \"Sekisho\"")]);
+        c
+    } else {
+        let mut c = std::process::Command::new("notify-send");
+        c.args(["Sekisho", TEXT]);
+        c
+    };
+    let _ = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
 /// The exact action, with every non-ASCII and control character escaped so nothing can hide from the approver.
@@ -688,7 +740,7 @@ fn run(command: Command) -> Result<i32> {
         Command::Canary(CanaryCommand::New { state }) => limit::canary(&open("starter", &state)?),
         Command::Resume { state } => {
             // An agent must not be able to lift the pause by running this itself.
-            ensure!(std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), "resume needs an interactive terminal");
+            need_terminal("resume needs")?;
             match std::fs::remove_file(open("starter", &state)?.pause_file()) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => println!("resumed"),
@@ -705,6 +757,7 @@ fn run(command: Command) -> Result<i32> {
             Ok(0)
         }
         Command::Approvals { command: ApprovalsCommand::Resolve { id, runtime } } => resolve(&runtime.open()?, &id),
+        Command::Inbox { runtime } => inbox(&runtime.open()?),
         Command::Audit { command: AuditCommand::Verify { runtime } } => {
             let guard = runtime.open()?;
             let problems = guard.verify_audit()?;
