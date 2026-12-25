@@ -12,6 +12,7 @@
   Version 0.3 cannot read a policy that this version signs.
 - `sekisho audit report` sorts the log by the topics of DPDP, RBI, the EU AI Act or OWASP. `audit show --format otel` and `ocsf`.
 - `sekisho status` and `sekisho watch`.
+- `sekisho egress`, `sekisho sandbox`, `sekisho proxy --sandbox` and `sekisho skill try` limit the network and the files of a program.
 - `sekisho update --version`, `--rollback` and `--changelog`.
 - JSON Schemas, an install script, a Dockerfile, a Homebrew formula, a GitLab job, a pre-commit hook, and service files for the Guardian.
 - Cursor: a refusal by Sekisho no longer comes back with a warning that it is an injection.

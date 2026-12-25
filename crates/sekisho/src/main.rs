@@ -9,6 +9,7 @@ mod evidence;
 mod hook;
 mod init;
 mod inventory;
+mod jail;
 mod limit;
 mod mcp;
 mod ops;
@@ -120,8 +121,37 @@ enum Command {
         /// Pass this environment variable to the server
         #[arg(long = "env", value_name = "NAME")]
         env: Vec<String>,
+        /// Run the server in a sandbox: no network except --allow, no access to your home folder, and changes only below --write
+        #[arg(long)]
+        sandbox: bool,
+        #[command(flatten)]
+        limits: jail::Limits,
         #[arg(last = true, required = true)]
         server: Vec<String>,
+    },
+    /// Run a program without network and without your home folder. Needs sandbox-exec (macOS) or bwrap (Linux)
+    Sandbox {
+        #[command(flatten)]
+        limits: jail::Limits,
+        /// Pass this environment variable to the program
+        #[arg(long = "env", value_name = "NAME")]
+        env: Vec<String>,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// A local proxy that lets https connections through to the listed hosts only
+    Egress {
+        #[arg(long = "allow", value_name = "HOST", required = true)]
+        hosts: Vec<String>,
+        #[arg(long, default_value_t = 8788)]
+        port: u16,
+    },
+    #[command(hide = true)]
+    Bridge {
+        socket: PathBuf,
+        port: u16,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
     },
     /// Stop every tool call that uses this state directory, at once, until `sekisho resume`. Pauses add up
     Pause {
@@ -334,6 +364,18 @@ enum SkillCommand {
         to: PathBuf,
         #[arg(long, default_value = "sekisho.lock.json")]
         lock: PathBuf,
+    },
+    /// Run one command of a skill in the sandbox, on a copy and with decoy keys, and show what it did.
+    /// Exits 1 if it tried to reach a host that is not allowed or copied a decoy
+    Try {
+        skill: PathBuf,
+        #[command(flatten)]
+        limits: jail::Limits,
+        #[arg(long, default_value_t = 60)]
+        seconds: u64,
+        /// The command, run in the skill's folder
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
     },
 }
 
@@ -856,9 +898,16 @@ fn run(command: Command) -> Result<i32> {
             }
             Ok(0)
         }
-        Command::Proxy { runtime, name, pins, session, pin, env, server } => {
-            mcp::run_proxy(mcp::Proxy::new(runtime.open()?, &name, &pins, pin, session.as_deref())?, &server, &env)
+        Command::Proxy { runtime, name, pins, session, pin, env, sandbox, limits, server } => {
+            let none = limits.hosts.is_empty() && limits.read.is_empty() && limits.write.is_empty();
+            ensure!(sandbox || none, "--allow, --read and --write need --sandbox");
+            let proxy = mcp::Proxy::new(runtime.open()?, &name, &pins, pin, session.as_deref())?;
+            mcp::run_proxy(proxy, &server, &env, sandbox.then_some(&limits))
         }
+        Command::Sandbox { limits, env, command } => jail::sandbox(&command, &limits, &env),
+        Command::Egress { hosts, port } => jail::egress(hosts, port),
+        Command::Bridge { socket, port, command } => jail::bridge(&socket, port, &command),
+        Command::Skill(SkillCommand::Try { skill, limits, seconds, command }) => jail::try_skill(&skill, &command, &limits, seconds),
         Command::Pause { tool, seconds, state } => limit::pause(&open("starter", &state)?, tool.as_deref(), seconds),
         Command::Canary(CanaryCommand::New { state }) => limit::canary(&open("starter", &state)?),
         Command::Resume { state } => {

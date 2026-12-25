@@ -12,7 +12,7 @@ Not built yet. The order is a guess; an issue with a real use case moves an item
 
 **Then: wider coverage**
 
-- Egress proxy: an allowlist for HTTP and HTTPS that also blocks private and metadata addresses
+- Tests of the sandbox against deliberate escapes, and on more Linux systems
 - A TypeScript SDK with safe sinks, and adapters for common agent frameworks in TypeScript and Python
 - Inventory, policy and benchmark results in the evidence report, and MITRE ATLAS
 - Signed rule updates
@@ -30,8 +30,6 @@ Not built yet. The order is a guess; an issue with a real use case moves an item
 **After 1.0**
 
 - HTTP transport for the MCP proxy, and OAuth with credentials kept from the agent
-- Running a skill in a sandbox to see what it does
-- Isolation of MCP server processes
 - Agent-to-agent (A2A) messages
 - Text hidden in images, audio and PDF layout
 

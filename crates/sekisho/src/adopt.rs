@@ -117,7 +117,7 @@ fn fetch(url: &str, place: &Path) -> Result<()> {
 }
 
 /// Plain files only: a link could point at another file by the time the agent reads it.
-fn copy_package(from: &Path, to: &Path) -> Result<()> {
+pub fn copy_package(from: &Path, to: &Path) -> Result<()> {
     let entries = walkdir::WalkDir::new(from).follow_links(false).into_iter().filter_entry(|e| e.depth() == 0 || e.file_name() != ".git");
     for entry in entries {
         let entry = entry?;
