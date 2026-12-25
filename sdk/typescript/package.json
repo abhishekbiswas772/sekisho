@@ -1,0 +1,12 @@
+{
+  "name": "sekisho",
+  "version": "0.3.0",
+  "description": "Runtime guard and safe sinks for AI agents in TypeScript and JavaScript",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/abhishekbiswas772/sekisho.git", "directory": "sdk/typescript" },
+  "type": "module",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" }
+}

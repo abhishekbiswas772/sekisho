@@ -14,6 +14,7 @@ mod limit;
 mod mcp;
 mod ops;
 mod report;
+mod stdio;
 mod triage;
 mod update;
 
@@ -145,6 +146,11 @@ enum Command {
         hosts: Vec<String>,
         #[arg(long, default_value_t = 8788)]
         port: u16,
+    },
+    /// Serve an SDK over stdin and stdout, one JSON message per line. The TypeScript SDK starts this itself
+    Stdio {
+        #[command(flatten)]
+        runtime: Runtime,
     },
     #[command(hide = true)]
     Bridge {
@@ -905,6 +911,7 @@ fn run(command: Command) -> Result<i32> {
             mcp::run_proxy(proxy, &server, &env, sandbox.then_some(&limits))
         }
         Command::Sandbox { limits, env, command } => jail::sandbox(&command, &limits, &env),
+        Command::Stdio { runtime } => stdio::run(runtime.open()?),
         Command::Egress { hosts, port } => jail::egress(hosts, port),
         Command::Bridge { socket, port, command } => jail::bridge(&socket, port, &command),
         Command::Skill(SkillCommand::Try { skill, limits, seconds, command }) => jail::try_skill(&skill, &command, &limits, seconds),
