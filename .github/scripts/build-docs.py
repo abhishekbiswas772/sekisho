@@ -45,6 +45,14 @@ PAGES = [
         "description": "Reference for Sekisho policy files: top-level keys, tools, side effects, argument constraints and how to explain a decision.",
     },
     {
+        "source": "operations.html",
+        "md": "docs/operations.md",
+        "title": "Install, update and run",
+        "nav": "Install and run",
+        "tagline": "Installing, updating, installed skills, MCP servers, other CI systems and services.",
+        "description": "Sekisho documentation: install, update, scan installed skills, wrap MCP servers, CI systems and services.",
+    },
+    {
         "source": "agents.html",
         "md": "docs/agents.md",
         "title": "Coding agents, init and baselines",

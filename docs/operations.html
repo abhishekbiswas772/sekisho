@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Install, update and run · Sekisho</title>
+<meta name="description" content="Sekisho documentation: install, update, scan installed skills, wrap MCP servers, CI systems and services.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="assets/docs.css">
+</head><body>
+<!-- Generated from docs/operations.md by .github/scripts/build-docs.py. Edit the Markdown file, not this page. -->
+<header class="hero short"><h1>Install, update and run</h1>
+<p>Installing, updating, installed skills, MCP servers, other CI systems and services.</p></header>
+<nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html" aria-current="page">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html">Benchmarks</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
+<main class="doc">
+<section>
+<h2 id="install">Install</h2>
+<div class="table-wrap"><table><thead><tr><th>Way</th><th>Command</th><th>State</th></tr></thead><tbody><tr><td>Script</td><td><code>sh packaging/install.sh</code></td><td>Checks the checksum, and the build attestation if the GitHub CLI is signed in</td></tr><tr><td>Source</td><td><code>cargo install --locked --git https://github.com/abhishekbiswas772/sekisho sekisho</code></td><td></td></tr><tr><td>Container</td><td><code>docker build -f packaging/Dockerfile -t sekisho .</code></td><td>Not published; build it yourself</td></tr><tr><td>Homebrew</td><td><code>packaging/sekisho.rb</code></td><td>A formula for your own tap. There is no public tap yet</td></tr></tbody></table></div>
+<p>The script installs to <code>~/.local/bin</code>. <code>VERSION=0.3.0</code> picks a release and <code>DIR=/path</code> another folder. Read it before you run it.</p>
+</section>
+<section>
+<h2 id="update">Update</h2>
+<pre><code class="language-sh">sekisho update --changelog        # what is new since your version
+sekisho update                    # the latest release
+sekisho update --version 0.3.0    # this release, also if it is older
+sekisho update --rollback         # the binary before the last update</code></pre>
+<p>The old binary is kept next to the new one as <code>sekisho.previous</code>. An older version may not read a policy with newer keys.</p>
+</section>
+<section>
+<h2 id="what-agents-already-load">What agents already load</h2>
+<pre><code class="language-sh">sekisho scan installed</code></pre>
+<p>This scans the skills and plugins in your home directory (Claude Code, Codex, Cursor, Gemini CLI, OpenCode and <code>.agents</code>) and the MCP servers configured there. <code>scan all</code> covers only a project. Skills in other folders are not found.</p>
+</section>
+<section>
+<h2 id="install-a-skill">Install a skill</h2>
+<pre><code class="language-sh">sekisho skill install https://github.com/someone/skills --skill pdf-tools</code></pre>
+<p>It fetches the repository, copies one skill, scans the copy, writes its hash to <code>sekisho.lock.json</code> and only then moves it to <code>.claude/skills</code> (<code>--to</code> changes that). A skill that is blocked, cannot be read in full, or holds a link is not installed. Nothing in it is run, and an existing skill is never replaced. Read the result even when it is installed: the scan misses some malicious skills, see the <a href="benchmarks.html">benchmarks</a>.</p>
+</section>
+<section>
+<h2 id="put-mcp-servers-behind-the-proxy">Put MCP servers behind the proxy</h2>
+<pre><code class="language-sh">sekisho mcp wrap .mcp.json            # shows the new file
+sekisho mcp wrap .mcp.json --write    # changes it, and keeps the old one as .mcp.json.before-sekisho</code></pre>
+<p>Each local server then starts through <code>sekisho proxy</code>, with the names of the variables it already had. A remote server is left as it is. Until you pin the tools of a server they are refused; look at what it lists, then start it once with <code>--pin</code>.</p>
+<p>A saved answer to <code>tools/list</code> can be checked before you use a server: <code>sekisho scan mcp tools.json</code>. It finds definitions that address the model and two tools with one name.</p>
+</section>
+<section>
+<h2 id="day-to-day">Day to day</h2>
+<pre><code class="language-sh">sekisho status          # pauses, waiting approvals, latest sessions, state of the audit log
+sekisho watch           # scans a project again after each change</code></pre>
+</section>
+<section>
+<h2 id="checks-in-other-places">Checks in other places</h2>
+<ul><li><strong>GitLab CI:</strong> copy the job in <code>examples/gitlab-ci.yml</code>.</li><li><strong>pre-commit:</strong> the repository has a hook with the id <code>sekisho</code>. It needs the binary in your <code>PATH</code>.</li><li><strong>GitHub Actions and pre-push:</strong> see the <a href="overview.html#add-it-to-your-project">overview</a>.</li></ul>
+</section>
+<section>
+<h2 id="run-the-guardian-as-a-service">Run the Guardian as a service</h2>
+<p><code>packaging/sekisho-guard.service</code> is a systemd unit and <code>packaging/dev.sekisho.guard.plist</code> a launchd agent, both for one user. Set your policy in the file first. The state directory must stay writable for the service only.</p>
+</section>
+<section>
+<h2 id="file-formats">File formats</h2>
+<p>JSON Schemas for the output of <code>scan --format json</code>, <code>sekisho.lock.json</code>, the audit export and the inventory are in <a href="https://github.com/abhishekbiswas772/sekisho/tree/main/docs/schemas">docs/schemas</a>. The tests check real output against them.</p>
+</section>
+</main>
+<footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>
+<script>
+for(const p of document.querySelectorAll('pre')){const d=document.createElement('div'),b=document.createElement('button');d.className='box';b.type='button';b.textContent='Copy';p.tabIndex=0;p.before(d);d.append(b,p);
+b.onclick=async()=>{try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch{b.textContent='Select the text to copy'}setTimeout(()=>b.textContent='Copy',1500)}}
+</script>
+</body></html>

@@ -1,0 +1,19 @@
+# Runs the ACS Guardian for one user. Put it in ~/.config/systemd/user/, set your policy, then:
+#   systemctl --user enable --now sekisho-guard
+[Unit]
+Description=Sekisho Guardian
+
+[Service]
+ExecStart=%h/.local/bin/sekisho guard --policy starter --port 8787
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.sekisho
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=default.target

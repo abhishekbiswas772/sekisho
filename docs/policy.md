@@ -1,7 +1,7 @@
 # Policy reference
 
 A policy is one YAML file. Unknown keys, duplicate keys and wrong types are errors, and nothing starts on an invalid policy.
-Check a file with `sekisho policy validate policy.yaml`. Built-in policies are named `starter`, `coding-agent`, `support-agent`, `data-analyst` and `mcp-client`; the last three are described in [limits](limits.md#policy-packs).
+Check a file with `sekisho policy validate policy.yaml`. Built-in policies are named `starter`, `coding-agent`, `coding-agent-untrusted`, `support-agent`, `data-analyst`, `bfsi-starter`, `healthcare` and `mcp-client`; the packs are described in [limits](limits.md#policy-packs).
 
 Every check can only make a decision stricter: `allow` < `modify` < `ask` < `deny`. No detector and no model can loosen one.
 Only a person can turn one `ask` into one execution.
@@ -45,6 +45,7 @@ Channels: `user_message`, `retrieval`, `memory`, `tool_result`, `agent_message`,
 Data types that are off until you name them: `person_name`, `postal_address`; see [names](names.md).
 
 Data types: `secret`, `gstin`, `iban`, `payment_card`, `aadhaar`, `pan`, `ifsc`, `voter_id`, `passport`, `us_ssn`, `uk_nino`, `health_id`, `email`, `upi`, `phone`.
+`us_ssn`, `uk_nino` and `health_id` (NHS, ABHA, Medicare and medical record numbers) are found only near a word that names them.
 `block` stops an outbound action that carries the value. In content, which has nothing to stop, `block` redacts.
 JSON numbers of 12 to 19 digits are checked for `payment_card` and `aadhaar`, which have a checksum; a redacted number becomes a string.
 
