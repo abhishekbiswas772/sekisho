@@ -58,10 +58,10 @@ sekisho scan all</code></pre>
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: abhishekbiswas772/sekisho@v0.3.0</code></pre>
+      - uses: abhishekbiswas772/sekisho@v0.4.0</code></pre>
 <p>If the project has agent skills, commit a <code>sekisho.lock.json</code> (<code>sekisho scan skills . --lock sekisho.lock.json</code>); the check fails without it. Require code owner review for <code>.github/</code> and <code>sekisho.lock.json</code>, or a pull request can change the check it has to pass.</p>
 <p><strong>Before each push.</strong> If you already have a <code>pre-push</code> hook, call this script from it instead:</p>
-<pre><code class="language-sh">curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.3.0/examples/pre-push
+<pre><code class="language-sh">curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.4.0/examples/pre-push
 chmod +x .git/hooks/pre-push</code></pre>
 <p><strong>Set up a project.</strong> <code>sekisho init</code> adds a policy, the workflow above and the pre-push hook, and never replaces a file. For a project that already has findings, start from a <a href="agents.html#baselines">baseline</a>.</p>
 <p><strong>Claude Code.</strong> Merge the output into <code>.claude/settings.json</code>. For other agents, add <code>--agent codex</code>, <code>cursor</code>, <code>gemini</code> or <code>opencode</code>:</p>

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the sekisho binary from a GitHub release after checking it. Run it as yourself, not as root:
 #   sh install.sh                 the latest release, to ~/.local/bin
-#   VERSION=0.3.0 DIR=/opt/bin sh install.sh
+#   VERSION=0.4.0 DIR=/opt/bin sh install.sh
 # The checksum comes from the same release, so it shows a damaged download. With the GitHub CLI signed in, the script also
 # checks that this repository's release workflow built the file.
 set -eu
