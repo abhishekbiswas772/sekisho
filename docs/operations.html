@@ -37,6 +37,11 @@ sekisho update --rollback         # the binary before the last update</code></pr
 <pre><code class="language-sh">sekisho mcp wrap .mcp.json            # shows the new file
 sekisho mcp wrap .mcp.json --write    # changes it, and keeps the old one as .mcp.json.before-sekisho</code></pre>
 <p>Each local server then starts through <code>sekisho proxy</code>, with the names of the variables it already had. A remote server is left as it is. Until you pin the tools of a server they are refused; look at what it lists, then start it once with <code>--pin</code>.</p>
+<h3 id="remote-servers-and-a2a-agents">Remote servers and A2A agents</h3>
+<pre><code class="language-sh">sekisho mcp login https://mcp.example.com/mcp                 # once, in your terminal and browser
+sekisho proxy --name example --url https://mcp.example.com/mcp
+sekisho a2a --name partner https://agent.example.com/a2a      # then give your agent http://127.0.0.1:8789</code></pre>
+<ul><li><strong>Remote MCP</strong> uses Streamable HTTP. Pins, policy and screening are the same as for a local server. Messages that a server sends outside the answer to a request are not fetched, and the older HTTP+SSE transport is not supported.</li><li><strong>Sign-in</strong> is OAuth with PKCE. The token is saved in <code>~/.sekisho/mcp-login</code>, readable only by you, and sent only to that server. The agent does not get it, but a program that runs as your user could read the file. <code>--bearer-env NAME</code> takes a token from a variable instead.</li><li><strong>A2A</strong> covers JSON-RPC requests for messages and tasks. The policy sees them as <code>a2a.partner.message/send</code> and so on, and the answers count as untrusted. Streaming, push notifications, gRPC and REST are refused. Any program on your machine can use the local address while it runs.</li></ul>
 <p>A saved answer to <code>tools/list</code> can be checked before you use a server: <code>sekisho scan mcp tools.json</code>. It finds definitions that address the model and two tools with one name.</p>
 </section>
 <section>
@@ -60,6 +65,7 @@ sekisho watch           # scans a project again after each change</code></pre>
 <section>
 <h2 id="run-the-guardian-as-a-service">Run the Guardian as a service</h2>
 <p><code>packaging/sekisho-guard.service</code> is a systemd unit and <code>packaging/dev.sekisho.guard.plist</code> a launchd agent, both for one user. Set your policy in the file first. The state directory must stay writable for the service only.</p>
+<p><code>--client NAME</code> adds a client with a key of its own, in <code>~/.sekisho/clients/NAME</code>. It signs with that name as <code>key_id</code> and cannot use the sessions of another client. <code>--listen</code> with another address than this machine needs <code>--tls-cert</code> and <code>--tls-key</code>. A request must arrive within 10 seconds.</p>
 </section>
 <section>
 <h2 id="file-formats">File formats</h2>

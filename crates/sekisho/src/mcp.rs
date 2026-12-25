@@ -226,6 +226,7 @@ struct State {
 /// Message logic, kept apart from process plumbing so it can be tested directly.
 pub struct Proxy {
     guard: Guard,
+    prefix: String,
     name: String,
     session: String,
     pins_path: PathBuf,
@@ -233,11 +234,11 @@ pub struct Proxy {
     state: Mutex<State>,
 }
 
-fn log(message: &str) {
+pub fn log(message: &str) {
     eprintln!("sekisho: {}", safe(message, 500));
 }
 
-fn error(id: &Value, text: &str) -> Value {
+pub fn error(id: &Value, text: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": format!("Sekisho: {text}")}})
 }
 
@@ -262,7 +263,15 @@ impl Proxy {
             (Err(GuardError::SessionExists), Some(id)) => id.into(),
             (started, _) => started?,
         };
-        Ok(Self { guard, name: name.into(), session, pins_path: pins_path.into(), pin, state: Mutex::new(State { pins, ..Default::default() }) })
+        Ok(Self {
+            guard,
+            prefix: "mcp".into(),
+            name: name.into(),
+            session,
+            pins_path: pins_path.into(),
+            pin,
+            state: Mutex::new(State { pins, ..Default::default() }),
+        })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -270,7 +279,18 @@ impl Proxy {
     }
 
     fn qualified(&self, tool: &str) -> String {
-        format!("mcp.{}.{tool}", self.name)
+        format!("{}.{}.{tool}", self.prefix, self.name)
+    }
+
+    /// Another first part for the names that the policy sees.
+    pub fn under(mut self, prefix: &str) -> Self {
+        self.prefix = prefix.into();
+        self
+    }
+
+    /// Whether this request was still without an answer. A late one is then dropped.
+    pub fn forget(&self, id: &Value) -> bool {
+        self.state().waiting.remove(&id.to_string()).is_some()
     }
 
     pub fn on_client(&self, mut message: Value) -> Result<Routed> {
@@ -411,7 +431,7 @@ impl Proxy {
         Ok(())
     }
 
-    fn screen(&self, mut message: Value, trusted: bool) -> Result<Value> {
+    pub fn screen(&self, mut message: Value, trusted: bool) -> Result<Value> {
         // Base64 image and audio data is set aside: it is not text, and redaction would corrupt it.
         let mut media = Vec::new();
         for (i, block) in message.pointer_mut("/result/content").and_then(Value::as_array_mut).into_iter().flatten().enumerate() {
@@ -486,7 +506,7 @@ impl Proxy {
 }
 
 /// One JSON message per line, written whole.
-fn send(stream: &Mutex<impl Write>, message: Option<Value>) -> Result<()> {
+pub fn send(stream: &Mutex<impl Write>, message: Option<Value>) -> Result<()> {
     if let Some(message) = message {
         let mut stream = stream.lock().unwrap_or_else(PoisonError::into_inner);
         stream.write_all((message.to_string() + "\n").as_bytes())?;
@@ -495,7 +515,7 @@ fn send(stream: &Mutex<impl Write>, message: Option<Value>) -> Result<()> {
     Ok(())
 }
 
-fn pump(source: impl Read, mut each: impl FnMut(Value) -> Result<()>) -> Result<()> {
+pub fn pump(source: impl Read, mut each: impl FnMut(Value) -> Result<()>) -> Result<()> {
     let mut source = BufReader::new(source);
     let mut line = Vec::new();
     loop {

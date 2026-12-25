@@ -24,13 +24,11 @@ Not built yet. The order is a guess; an issue with a real use case moves an item
 
 - A penetration test by an outside company, with a published summary
 - Red-team adapters for promptfoo, garak and AgentDojo, with published results
-- The Guardian for several local clients: a key for each, read timeouts and TLS
 - A quick start in Hindi, a command reference and migration notes
 
 **After 1.0**
 
-- HTTP transport for the MCP proxy, and OAuth with credentials kept from the agent
-- Agent-to-agent (A2A) messages
+- Streaming for A2A, and messages that a remote MCP server sends on its own
 - Text hidden in images, audio and PDF layout
 
 **Not planned now**

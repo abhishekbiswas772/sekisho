@@ -7,12 +7,14 @@ mod baseline;
 mod evals;
 mod evidence;
 mod hook;
+mod http;
 mod init;
 mod inventory;
 mod jail;
 mod limit;
 mod mcp;
 mod ops;
+mod remote;
 mod report;
 mod stdio;
 mod triage;
@@ -79,6 +81,17 @@ enum Command {
         runtime: Runtime,
         #[arg(long, default_value_t = 8787)]
         port: u16,
+        /// Address to listen on. Any but this machine needs TLS
+        #[arg(long, default_value = "127.0.0.1")]
+        listen: std::net::IpAddr,
+        /// A further client with a key of its own, in clients/NAME of the state directory. It cannot use sessions of other clients
+        #[arg(long = "client", value_name = "NAME")]
+        clients: Vec<String>,
+        /// Certificate chain, as PEM
+        #[arg(long, value_name = "FILE", requires = "tls_key")]
+        tls_cert: Option<PathBuf>,
+        #[arg(long, value_name = "FILE", requires = "tls_cert")]
+        tls_key: Option<PathBuf>,
     },
     /// Hook for a coding agent; reads one event on stdin
     Hook {
@@ -127,8 +140,28 @@ enum Command {
         sandbox: bool,
         #[command(flatten)]
         limits: jail::Limits,
-        #[arg(last = true, required = true)]
+        /// A remote server (Streamable HTTP) in place of a command
+        #[arg(long, value_name = "ADDRESS", conflicts_with_all = ["server", "sandbox", "env"])]
+        url: Option<String>,
+        /// Environment variable that holds the bearer token for --url. Without it, the sign-in of `sekisho mcp login` is used
+        #[arg(long, value_name = "NAME", requires = "url")]
+        bearer_env: Option<String>,
+        #[arg(last = true, required_unless_present = "url")]
         server: Vec<String>,
+    },
+    /// A local address for a remote A2A agent: the policy decides each request, and each answer is screened
+    A2a {
+        #[command(flatten)]
+        runtime: Runtime,
+        /// Policy sees requests as a2a.<name>.<method>
+        #[arg(long)]
+        name: String,
+        /// Environment variable that holds the bearer token for the agent
+        #[arg(long, value_name = "NAME")]
+        bearer_env: Option<String>,
+        #[arg(long, default_value_t = 8789)]
+        port: u16,
+        url: String,
     },
     /// Run a program without network and without your home folder. Needs sandbox-exec (macOS) or bwrap (Linux)
     Sandbox {
@@ -387,6 +420,17 @@ enum SkillCommand {
 
 #[derive(Subcommand)]
 enum McpCommand {
+    /// Sign in to a remote server with your browser (OAuth). The token stays in the state directory; the agent does not get it
+    Login {
+        url: String,
+        /// If the service does not register clients by itself
+        #[arg(long)]
+        client_id: Option<String>,
+        #[arg(long)]
+        scope: Option<String>,
+        #[arg(long, default_value = "~/.sekisho")]
+        state: String,
+    },
     /// Put `sekisho proxy` in front of the local servers of a config. Prints the new config unless --write is given
     Wrap {
         #[arg(default_value = ".mcp.json")]
@@ -872,14 +916,42 @@ fn run(command: Command) -> Result<i32> {
             println!("{} checks, {} wrong", result["steps"], wrong.len());
             Ok(i32::from(!wrong.is_empty()))
         }
-        Command::Guard { runtime, port } => {
+        Command::Guard { runtime, port, listen, clients, tls_cert, tls_key } => {
             let guard = runtime.open()?;
             let path = guard.dir().join("acs-secret");
-            let guardian = acs::Guardian::new(guard, load_secret(&path)?);
-            let server = acs::bind(port).with_context(|| format!("cannot listen on port {port}"))?;
-            eprintln!("Guardian on http://{}  key_id local  secret file {}", server.server_addr(), path.display());
-            acs::serve(server, guardian);
+            let mut keys = std::collections::BTreeMap::from([(acs::KEY_ID.to_string(), load_secret(&path)?)]);
+            let folder = guard.dir().join("clients");
+            for name in clients {
+                let plain = !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+                ensure!(plain && name != acs::KEY_ID, "a client name has letters, digits and dashes, and is not `local`");
+                std::fs::create_dir_all(&folder)?;
+                eprintln!("client {name}: secret file {}", folder.join(&name).display());
+                keys.insert(name.clone(), load_secret(&folder.join(&name))?);
+            }
+            let tls = tls_cert.zip(tls_key).map(|(cert, key)| http::tls(&cert, &key)).transpose()?;
+            let server = http::bind((listen, port).into(), tls.is_some())?;
+            let scheme = if tls.is_some() { "https" } else { "http" };
+            eprintln!("Guardian on {scheme}://{}  key_id local  secret file {}", server.local_addr()?, path.display());
+            let guardian = acs::Guardian::new(guard, keys);
+            http::serve(&server, tls, move |request| acs::respond(&guardian, &request));
             bail!("the server stopped")
+        }
+        Command::A2a { runtime, name, bearer_env, port, url } => {
+            let remote = remote::Remote::new(&url, bearer_env.as_deref(), &state_dir(&runtime.state)?)?;
+            let guard = runtime.open()?;
+            let pins = guard.dir().join("a2a-pins.json"); // A2A has no tool definitions, so this stays empty
+            remote::a2a(mcp::Proxy::new(guard, &name, &pins, false, None)?.under("a2a"), remote, port)
+        }
+        Command::Mcp(McpCommand::Login { url, client_id, scope, state }) => {
+            need_terminal("sign-in needs")?;
+            let guard = open("starter", &state)?;
+            remote::login(&url, client_id.as_deref(), scope.as_deref(), guard.dir(), &|address| {
+                println!("Sign in with your browser. If it does not open, go to:\n{address}");
+                let tool = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                let _ = std::process::Command::new(tool).arg(address).stderr(std::process::Stdio::null()).status();
+            })?;
+            println!("signed in");
+            Ok(0)
         }
         Command::Init { agent, dry_run } => init::run(agent, dry_run),
         Command::Hook { agent, policy, state, print_settings, event } => {
@@ -904,10 +976,14 @@ fn run(command: Command) -> Result<i32> {
             }
             Ok(0)
         }
-        Command::Proxy { runtime, name, pins, session, pin, env, sandbox, limits, server } => {
+        Command::Proxy { runtime, name, pins, session, pin, env, sandbox, limits, url, bearer_env, server } => {
             let none = limits.hosts.is_empty() && limits.read.is_empty() && limits.write.is_empty();
             ensure!(sandbox || none, "--allow, --read and --write need --sandbox");
+            let state = state_dir(&runtime.state)?;
             let proxy = mcp::Proxy::new(runtime.open()?, &name, &pins, pin, session.as_deref())?;
+            if let Some(url) = url {
+                return remote::run(proxy, remote::Remote::new(&url, bearer_env.as_deref(), &state)?);
+            }
             mcp::run_proxy(proxy, &server, &env, sandbox.then_some(&limits))
         }
         Command::Sandbox { limits, env, command } => jail::sandbox(&command, &limits, &env),

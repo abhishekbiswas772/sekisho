@@ -1,24 +1,22 @@
 //! Local Guardian speaking the OWASP Agent Control Standard (ACS) v0.1.0 wire format:
 //! JSON-RPC 2.0 over loopback HTTP, HMAC-SHA256 signed in both directions.
 
+use crate::http;
 use sekisho_core::Severity;
 use sekisho_core::canon::{session_key, sha256_hex, signature};
 use sekisho_core::sense::{Channel, scan};
 use sekisho_guard::{Decision, Disposition, Guard, GuardError, Output, SessionOptions, Step};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
-use std::io::Read;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use subtle::ConstantTimeEq;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 const VERSION: &str = "0.1.0";
-const KEY_ID: &str = "local";
-const MAX_BODY: u64 = 5_000_000;
+/// The key of the state directory, for the first client.
+pub const KEY_ID: &str = "local";
 const SKEW_MS: i128 = 300_000;
-// shortcut: a stalled local client holds a worker, tiny_http has no read timeout; change the server if this must resist local abuse
-const WORKERS: usize = 64;
 
 const METHODS: [&str; 20] = [
     "steps/sessionStart",
@@ -67,6 +65,11 @@ impl From<GuardError> for RpcError {
     }
 }
 
+/// Clients that have a key of their own cannot name a session of another client.
+fn scoped(client: &str, session: &str) -> String {
+    if client == KEY_ID { session.into() } else { format!("{client}/{session}") }
+}
+
 fn invalid(message: impl Into<String>) -> RpcError {
     RpcError::new(-32602, message)
 }
@@ -80,13 +83,14 @@ type Answer = (Decision, Map<String, Value>);
 
 pub struct Guardian {
     guard: Guard,
-    secret: [u8; 32],
+    /// Key ID and secret of each client.
+    keys: BTreeMap<String, [u8; 32]>,
     negotiated: Mutex<HashSet<String>>,
 }
 
 impl Guardian {
-    pub fn new(guard: Guard, secret: [u8; 32]) -> Self {
-        Self { guard, secret, negotiated: Mutex::default() }
+    pub fn new(guard: Guard, keys: BTreeMap<String, [u8; 32]>) -> Self {
+        Self { guard, keys, negotiated: Mutex::default() }
     }
 
     pub fn handle(&self, body: &[u8]) -> Value {
@@ -100,34 +104,33 @@ impl Guardian {
         if request["method"] == "system/ping" {
             return envelope(id, Ok(ping(&request["params"])));
         }
-        let key = match self.authenticate(&request) {
-            Ok(key) => key,
+        let (client, key) = match self.authenticate(&request) {
+            Ok(found) => found,
             Err(e) => return envelope(id, Err(e)),
         };
-        let mut response = envelope(id, self.dispatch(&request));
+        let mut response = envelope(id, self.dispatch(client, &request));
         let part = if response["error"].is_null() { "result" } else { "error" };
         let value = signature(&key, &response, part);
-        let signed = json!({"algorithm": "HMAC-SHA256", "key_id": KEY_ID, "value": value});
+        let signed = json!({"algorithm": "HMAC-SHA256", "key_id": client, "value": value});
         if let Some(fields) = response[part].as_object_mut() {
             fields.insert("signature".into(), signed);
         }
         response
     }
 
-    fn authenticate(&self, request: &Value) -> Result<[u8; 32], RpcError> {
+    fn authenticate(&self, request: &Value) -> Result<(&str, [u8; 32]), RpcError> {
         let (meta, sig) = (&request["params"]["metadata"], &request["params"]["signature"]);
         let session = meta["session_id"].as_str().filter(|s| Uuid::parse_str(s).is_ok());
         let (Some(session), true) = (session, meta["agent_id"].is_string()) else {
             return Err(invalid("metadata needs agent_id and a UUID session_id"));
         };
         let refused = || RpcError::new(-32004, "SIGNATURE_INVALID");
-        if sig["key_id"] != KEY_ID || sig["algorithm"] != "HMAC-SHA256" {
-            return Err(refused());
-        }
-        let key = session_key(&self.secret, session);
+        let known = sig["key_id"].as_str().and_then(|id| self.keys.get_key_value(id));
+        let Some((client, secret)) = known.filter(|_| sig["algorithm"] == "HMAC-SHA256") else { return Err(refused()) };
+        let key = session_key(secret, session);
         let expected = signature(&key, request, "params");
         let given = sig["value"].as_str().ok_or_else(refused)?;
-        if bool::from(expected.as_bytes().ct_eq(given.as_bytes())) { Ok(key) } else { Err(refused()) }
+        if bool::from(expected.as_bytes().ct_eq(given.as_bytes())) { Ok((client, key)) } else { Err(refused()) }
     }
 
     fn check_fresh(&self, session: &str, params: &Value) -> Result<String, RpcError> {
@@ -149,9 +152,9 @@ impl Guardian {
         Ok(request_id.to_string())
     }
 
-    fn dispatch(&self, request: &Value) -> Result<Value, RpcError> {
+    fn dispatch(&self, client: &str, request: &Value) -> Result<Value, RpcError> {
         let (method, params) = (request["method"].as_str().unwrap_or_default(), &request["params"]);
-        let session = params["metadata"]["session_id"].as_str().unwrap_or_default();
+        let session = &scoped(client, params["metadata"]["session_id"].as_str().unwrap_or_default());
         let request_id = self.check_fresh(session, params)?;
         let mut negotiated = self.negotiated.lock().map_err(|_| RpcError::new(-32603, "internal error"))?;
         if method == "handshake/hello" {
@@ -171,7 +174,7 @@ impl Guardian {
             fields.remove("signature");
         }
         let step = Step { method: method.to_string(), step_id: Some(request_id.clone()), request_hash: Some(sha256_hex(&unsigned)) };
-        let (decision, extra) = self.decide(method, session, params, step)?;
+        let (decision, extra) = self.decide(client, method, session, params, step)?;
         let reasoning = if decision.reasons.is_empty() { "policy allows this step".into() } else { decision.reasons.join("; ") };
         let mut result = json!({
             "type": "final", "acs_version": VERSION, "request_id": request_id, "decision": decision.disposition,
@@ -197,7 +200,7 @@ impl Guardian {
         Ok(result)
     }
 
-    fn decide(&self, method: &str, session: &str, params: &Value, step: Step) -> Result<Answer, RpcError> {
+    fn decide(&self, client: &str, method: &str, session: &str, params: &Value, step: Step) -> Result<Answer, RpcError> {
         let payload = &params["payload"];
         let plain = |d| Ok((d, Map::new()));
         match method {
@@ -253,7 +256,7 @@ impl Guardian {
                 let child = child.ok_or_else(|| invalid("subagent_session_id must be a UUID"))?;
                 one_of(payload, "outcome", &["completed", "failed", "cancelled", "timeout", "denied_at_spawn"])?;
                 if payload["outcome"] != "denied_at_spawn" {
-                    self.guard.absorb(session, child)?;
+                    self.guard.absorb(session, &scoped(client, child))?;
                 }
                 plain(self.guard.observe(session, &payload["summary"]["value"], Channel::AgentMessage, Disposition::Allow, step)?)
             }
@@ -488,42 +491,6 @@ fn envelope(id: &Value, outcome: Result<Value, RpcError>) -> Value {
     }
 }
 
-pub fn bind(port: u16) -> std::io::Result<tiny_http::Server> {
-    tiny_http::Server::http(("127.0.0.1", port)).map_err(std::io::Error::other)
-}
-
-pub fn serve(server: tiny_http::Server, guardian: Guardian) {
-    let (server, guardian) = (Arc::new(server), Arc::new(guardian));
-    let workers: Vec<_> = (0..WORKERS)
-        .map(|_| {
-            let (server, guardian) = (server.clone(), guardian.clone());
-            std::thread::spawn(move || {
-                while let Ok(request) = server.recv() {
-                    respond(request, &guardian);
-                }
-            })
-        })
-        .collect();
-    for worker in workers {
-        let _ = worker.join();
-    }
-}
-
-fn respond(mut request: tiny_http::Request, guardian: &Guardian) {
-    let mut body = Vec::new();
-    let status = if *request.method() != tiny_http::Method::Post {
-        405
-    } else {
-        match request.as_reader().take(MAX_BODY + 1).read_to_end(&mut body) {
-            Ok(n) if n as u64 > MAX_BODY => 413,
-            Ok(_) => 200,
-            Err(_) => 400,
-        }
-    };
-    let text = if status == 200 { guardian.handle(&body).to_string() } else { String::new() };
-    let mut response = tiny_http::Response::from_string(text).with_status_code(status);
-    if let Ok(header) = tiny_http::Header::from_bytes("Content-Type", "application/json") {
-        response.add_header(header);
-    }
-    let _ = request.respond(response); // the client has gone; nothing to do
+pub fn respond(guardian: &Guardian, request: &http::Request) -> http::Response {
+    if request.method == "POST" { http::Response::json(guardian.handle(&request.body)) } else { http::Response::new(405, "text/plain", "") }
 }

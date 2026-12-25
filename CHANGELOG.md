@@ -12,6 +12,8 @@
   Version 0.3 cannot read a policy that this version signs.
 - `sekisho audit report` sorts the log by the topics of DPDP, RBI, the EU AI Act or OWASP. `audit show --format otel` and `ocsf`.
 - A TypeScript SDK in `sdk/typescript`, and `sekisho.adapters.guarded` for Python frameworks. `sekisho stdio` serves SDKs in other languages.
+- `sekisho proxy --url` for remote MCP servers, with OAuth through `sekisho mcp login`. `sekisho a2a` guards requests to a remote A2A agent.
+- The Guardian has a time limit for each request, a key for each client with `--client`, and TLS.
 - `sekisho status` and `sekisho watch`.
 - `sekisho egress`, `sekisho sandbox`, `sekisho proxy --sandbox` and `sekisho skill try` limit the network and the files of a program.
 - `sekisho update --version`, `--rollback` and `--changelog`.
