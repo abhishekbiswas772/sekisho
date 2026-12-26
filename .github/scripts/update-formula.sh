@@ -3,7 +3,7 @@
 set -eu
 version=$1
 sums=$2
-formula=packaging/sekisho.rb
+formula=Formula/sekisho.rb
 old=$(sed -n 's/^  version "\(.*\)"/\1/p' "$formula")
 for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
     new=$(sed -n "s|^\([0-9a-f]\{64\}\)  \./sekisho-v$version-$target\.tar\.gz\$|\1|p" "$sums")

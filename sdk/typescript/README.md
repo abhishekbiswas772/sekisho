@@ -4,7 +4,7 @@ The guard and the safe sinks of [Sekisho](https://github.com/abhishekbiswas772/s
 in your `PATH`, or pass `{ binary: "/path/to/sekisho" }`. It has no other dependencies and is not on npm yet.
 
 ```js
-import { Guard } from "sekisho";
+import { Guard } from "sekisho-sdk";
 
 const guard = new Guard("policy.yaml", "/var/lib/my-agent/sekisho");
 const session = await guard.startSession();

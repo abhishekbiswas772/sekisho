@@ -824,6 +824,21 @@ fn resolve(guard: &Guard, id: &str) -> Result<i32> {
 }
 
 /// An agent with shell access must not be able to approve itself by piping input. For the same reason there is no web page for this.
+/// The source of an MCP server.
+fn scan_server(path: &Path) -> Vec<Finding> {
+    let mut code = sekisho_p2x::scan_path(path);
+    code.extend(sekisho_p2x_js::scan_path(path));
+    let (python, js) = (code.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON), code.iter().any(|f| f.message == sekisho_p2x_js::NO_JS));
+    // One of the two languages is enough.
+    code.retain(|f| python && js || f.message != sekisho_p2x::NO_PYTHON && f.message != sekisho_p2x_js::NO_JS);
+    // Elsewhere a decorator called `tool` is a guess. Here it is what it says.
+    for f in code.iter_mut().filter(|f| f.severity == Severity::Medium && f.trace.iter().any(|t| t.contains(" of tool "))) {
+        f.severity = Severity::High;
+    }
+    code.extend(sekisho_skills::scan_skill(path).findings.into_iter().filter(|f| f.message != "no SKILL.md found"));
+    code
+}
+
 fn need_terminal(what: &str) -> Result<()> {
     ensure!(std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), "{what} an interactive terminal");
     Ok(())
@@ -934,7 +949,7 @@ fn reference(command: &clap::Command, parent: &str, out: &mut String) {
 
 fn run(command: Command) -> Result<i32> {
     if !matches!(command, Command::Rules(_)) {
-        rules::load()?;
+        sekisho_guard::rules::load().map_err(anyhow::Error::msg)?;
     }
     match command {
         Command::Scan(Scan::All { path, require_lock, no_skip, no_report, baseline, report }) => {
@@ -966,17 +981,7 @@ fn run(command: Command) -> Result<i32> {
             let mut findings = Vec::new();
             for path in &paths {
                 ensure!(path.is_dir(), "{} is not a directory", path.display());
-                let mut code = sekisho_p2x::scan_path(path);
-                code.extend(sekisho_p2x_js::scan_path(path));
-                let (python, js) = (code.iter().any(|f| f.message == sekisho_p2x::NO_PYTHON), code.iter().any(|f| f.message == sekisho_p2x_js::NO_JS));
-                // One of the two languages is enough.
-                code.retain(|f| python && js || f.message != sekisho_p2x::NO_PYTHON && f.message != sekisho_p2x_js::NO_JS);
-                // Elsewhere a decorator called `tool` is a guess. Here it is what it says.
-                for f in code.iter_mut().filter(|f| f.severity == Severity::Medium && f.trace.iter().any(|t| t.contains(" of tool "))) {
-                    f.severity = Severity::High;
-                }
-                findings.extend(code);
-                findings.extend(sekisho_skills::scan_skill(path).findings.into_iter().filter(|f| f.message != "no SKILL.md found"));
+                findings.extend(scan_server(path));
             }
             report.emit(&findings, json!({}))
         }

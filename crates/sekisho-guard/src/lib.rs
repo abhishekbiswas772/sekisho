@@ -7,6 +7,7 @@ pub mod guard;
 mod limits;
 mod pause;
 pub mod policy;
+pub mod rules;
 pub mod signed;
 pub mod sinks;
 mod sql;
