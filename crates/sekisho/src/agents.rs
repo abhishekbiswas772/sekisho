@@ -8,7 +8,7 @@ use sekisho_guard::{Guard, Policy};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
-const PLUGIN: &str = include_str!("../../../examples/opencode-plugin.js");
+const PLUGIN: &str = include_str!("../embedded/opencode-plugin.js");
 const PLUGIN_COMMAND: &str = r#"["sekisho", "hook", "--agent", "opencode", "--policy", "coding-agent"]"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

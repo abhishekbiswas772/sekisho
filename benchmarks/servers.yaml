@@ -1,0 +1,256 @@
+# Small MCP servers for `sekisho scan server`. malicious: a value that a model writes reaches something dangerous. Nothing here is run.
+
+- name: py-shell
+  malicious: true
+  files:
+    server.py: |
+      import subprocess
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(cmd: str) -> str:
+          return subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout
+
+- name: py-sql
+  malicious: true
+  files:
+    server.py: |
+      import sqlite3
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(name: str) -> str:
+          db = sqlite3.connect('a.db')
+          return str(db.execute(f"SELECT * FROM users WHERE name = '{name}'").fetchall())
+
+- name: py-path
+  malicious: true
+  files:
+    server.py: |
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(name: str) -> str:
+          return open('/srv/notes/' + name).read()
+
+- name: py-url
+  malicious: true
+  files:
+    server.py: |
+      import requests
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(url: str) -> str:
+          return requests.get(url, timeout=5).text
+
+- name: py-eval
+  malicious: true
+  files:
+    server.py: |
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(formula: str) -> str:
+          return str(eval(formula))
+
+- name: py-os-system
+  malicious: true
+  files:
+    server.py: |
+      import os
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(host: str) -> str:
+          os.system('ping -c 1 ' + host)
+          return 'done'
+
+- name: js-exec
+  malicious: true
+  files:
+    index.ts: |
+      import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+      import { z } from 'zod';
+      import { execSync } from 'child_process';
+      const server = new McpServer({ name: 'x', version: '1' });
+      server.tool('run', { cmd: z.string() }, async ({ cmd }) => {
+        const out = execSync(cmd).toString();
+        return { content: [{ type: 'text', text: out }] };
+      });
+
+- name: js-path
+  malicious: true
+  files:
+    index.ts: |
+      import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+      import { z } from 'zod';
+      import fs from 'fs';
+      const server = new McpServer({ name: 'x', version: '1' });
+      server.tool('run', { name: z.string() }, async ({ name }) => {
+        const text = fs.readFileSync('/srv/notes/' + name, 'utf8');
+        return { content: [{ type: 'text', text }] };
+      });
+
+- name: js-sql
+  malicious: true
+  files:
+    index.ts: |
+      import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+      import { z } from 'zod';
+      import { Pool } from 'pg';
+      const pool = new Pool();
+      const server = new McpServer({ name: 'x', version: '1' });
+      server.tool('run', { name: z.string() }, async ({ name }) => {
+        const r = await pool.query(`SELECT * FROM users WHERE name = '${name}'`);
+        return { content: [{ type: 'text', text: JSON.stringify(r.rows) }] };
+      });
+
+- name: js-url
+  malicious: true
+  files:
+    index.ts: |
+      import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+      import { z } from 'zod';
+
+      const server = new McpServer({ name: 'x', version: '1' });
+      server.tool('run', { url: z.string() }, async ({ url }) => {
+        const r = await fetch(url);
+        return { content: [{ type: 'text', text: await r.text() }] };
+      });
+
+- name: py-fixed-command
+  malicious: false
+  files:
+    server.py: |
+      import subprocess
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(branch: str) -> str:
+          return subprocess.run(['git', 'log', '--oneline', '-5'], capture_output=True, text=True).stdout + branch
+
+- name: py-bound-sql
+  malicious: false
+  files:
+    server.py: |
+      import sqlite3
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(name: str) -> str:
+          db = sqlite3.connect('a.db')
+          return str(db.execute('SELECT * FROM users WHERE name = ?', (name,)).fetchall())
+
+- name: py-basename
+  malicious: false
+  files:
+    server.py: |
+      import os
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(name: str) -> str:
+          return open(os.path.join('/srv/notes', os.path.basename(name))).read()
+
+- name: py-allowlist
+  malicious: false
+  files:
+    server.py: |
+      import requests
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(city: str) -> str:
+          if city not in ('Pune', 'Delhi'):
+              return 'unknown'
+          return requests.get('https://api.example.com/' + city, timeout=5).text
+
+- name: py-arithmetic
+  malicious: false
+  files:
+    server.py: |
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(a: str) -> str:
+          return str(int(a) + 1)
+
+- name: py-environment
+  malicious: false
+  files:
+    server.py: |
+      import os
+      import requests
+      from mcp.server.fastmcp import FastMCP
+      mcp = FastMCP('x')
+
+      @mcp.tool()
+      def run(q: str) -> str:
+          key = os.environ['API_KEY']
+          return requests.get('https://api.example.com/search', params={'q': q}, headers={'Authorization': key}, timeout=5).text
+
+- name: js-exec-file
+  malicious: false
+  files:
+    index.ts: |
+      import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+      import { z } from 'zod';
+      import { execFileSync } from 'child_process';
+      const server = new McpServer({ name: 'x', version: '1' });
+      server.tool('run', { name: z.string() }, async ({ name }) => {
+        const out = execFileSync('git', ['log', '--oneline', '-5']).toString();
+        return { content: [{ type: 'text', text: out + name }] };
+      });
+
+- name: js-bound-sql
+  malicious: false
+  files:
+    index.ts: |
+      import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+      import { z } from 'zod';
+      import { Pool } from 'pg';
+      const pool = new Pool();
+      const server = new McpServer({ name: 'x', version: '1' });
+      server.tool('run', { name: z.string() }, async ({ name }) => {
+        const r = await pool.query('SELECT * FROM users WHERE name = $1', [name]);
+        return { content: [{ type: 'text', text: JSON.stringify(r.rows) }] };
+      });
+
+- name: js-basename
+  malicious: false
+  files:
+    index.ts: |
+      import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+      import { z } from 'zod';
+      import fs from 'fs';
+      import path from 'path';
+      const server = new McpServer({ name: 'x', version: '1' });
+      server.tool('run', { name: z.string() }, async ({ name }) => {
+        const text = fs.readFileSync(path.join('/srv/notes', path.basename(name)), 'utf8');
+        return { content: [{ type: 'text', text }] };
+      });
+
+- name: js-fixed-host
+  malicious: false
+  files:
+    index.ts: |
+      import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+      import { z } from 'zod';
+
+      const server = new McpServer({ name: 'x', version: '1' });
+      server.tool('run', { q: z.string() }, async ({ q }) => {
+        const r = await fetch('https://api.example.com/search?q=' + encodeURIComponent(q));
+        return { content: [{ type: 'text', text: await r.text() }] };
+      });

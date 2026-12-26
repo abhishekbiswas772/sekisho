@@ -244,6 +244,7 @@ fn seatbelt(command: &[String], home: &Path, own: &Path, read: &[PathBuf], write
     let profile = format!(
         "(version 1)(allow default)\
          (deny network*)(allow network-outbound (remote ip \"localhost:{port}\"))\
+         (deny job-creation)(deny user-preference-write)(deny file-ioctl (ioctl-command (_IO \"t\" 114)))\
          (deny appleevent-send)(deny lsopen)(deny process-info* (target others))(deny signal (target others))\
          (deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\") (global-name \"com.apple.pasteboard.1\")\
           (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\") (global-name \"com.apple.tccd\"))\

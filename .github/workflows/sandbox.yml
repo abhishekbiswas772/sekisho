@@ -1,0 +1,51 @@
+name: Sandbox
+# Attempts to get out of the sandbox, on machines that are thrown away. Not required for a merge: macOS runners are often busy.
+on:
+  pull_request: {paths: [crates/sekisho/src/jail.rs, crates/sekisho/tests/jail.rs, crates/sekisho/tests/escape.rs, .github/workflows/sandbox.yml]}
+  schedule:
+    - cron: "43 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+env: {SEKISHO_NEED_SANDBOX: "1", SEKISHO_ESCAPE_TESTS: "1"}
+
+jobs:
+  host:
+    name: Escapes (${{ matrix.os }})
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-latest, macos-latest]}}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap > /dev/null
+      - run: cargo test --locked -p sekisho --test jail --test escape --no-fail-fast
+
+  systems:
+    name: Escapes in containers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: rustup toolchain install stable --profile minimal --target x86_64-unknown-linux-musl --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools > /dev/null
+      - run: |
+          cargo test --locked -p sekisho --target x86_64-unknown-linux-musl --test jail --test escape --no-run --message-format=json |
+            jq -r 'select(.profile.test == true and .executable) | .executable' > tests.txt
+          [ "$(wc -l < tests.txt)" -eq 2 ]
+      - run: |
+          status=0
+          try() {
+            echo "== $1"
+            # The container needs the rights to make namespaces. The sandbox inside it takes them away again.
+            docker run --rm --privileged -v "$PWD:$PWD:ro" -e SEKISHO_NEED_SANDBOX -e SEKISHO_ESCAPE_TESTS "$1" sh -c \
+              "($2) > /dev/null 2>&1; for t in $(tr '\n' ' ' < tests.txt); do \$t || exit 1; done" || { status=1; echo "FAILED on $1"; }
+          }
+          try debian:stable-slim "apt-get update && apt-get install -y bubblewrap curl perl bsdutils procps"
+          try fedora:latest "dnf install -y bubblewrap curl perl-interpreter util-linux util-linux-script procps-ng"
+          try archlinux:latest "pacman -Sy --noconfirm bubblewrap curl perl util-linux procps-ng"
+          try alpine:latest "apk add bubblewrap curl perl util-linux util-linux-misc procps"
+          exit $status

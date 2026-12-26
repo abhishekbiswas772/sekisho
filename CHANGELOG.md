@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0
+
+- Remote MCP servers: messages that a server sends on its own, such as a changed tool list, are fetched and checked.
+- A2A streaming. A stream is passed on when it has ended, so that text spread over several pieces is judged as a whole.
+- The Python package loads signed rule bundles too.
+- macOS sandbox: a program can no longer start jobs through launchd, change preferences, or type into your terminal.
+- The sandbox is attacked on purpose in CI, on Ubuntu, Debian, Fedora, Arch, Alpine and macOS.
+- Six new benchmark gates, for MCP tool definitions, documents and MCP server code.
+- A real classifier model was measured. It finds more attacks and refuses a third of harmless texts; see the [results](docs/benchmarks.md).
+- A container image at `ghcr.io/abhishekbiswas772/sekisho`, and a Homebrew tap in this repository.
+- The TypeScript package is now called `sekisho-sdk`: another project owns `sekisho` on npm.
+
 ## 0.4.0
 
 - `sekisho inbox`: a terminal window that shows each approval request with a notification and takes your answer. For agents that cannot ask by themselves.

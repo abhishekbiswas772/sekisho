@@ -232,6 +232,8 @@ pub struct Remote {
     grant: Mutex<Option<Grant>>,
     session: Mutex<Option<String>>,
     version: Mutex<Option<String>>,
+    /// The longest that one answer may take to arrive. None: a server may send for as long as it likes.
+    longest: Option<Duration>,
 }
 
 fn hold<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -246,7 +248,7 @@ impl Remote {
             Ok(bytes) => Some(serde_json::from_slice(&bytes).context("the saved sign-in is damaged; run `sekisho mcp login` again")?),
             Err(_) => None,
         };
-        Ok(Self { url, state: state.into(), fixed, grant: Mutex::new(grant), session: Mutex::default(), version: Mutex::default() })
+        Ok(Self { url, state: state.into(), fixed, grant: Mutex::new(grant), session: Mutex::default(), version: Mutex::default(), longest: None })
     }
 
     /// The token to send. With `refused`, the one that the server just turned down, a new one is fetched.
@@ -274,21 +276,48 @@ impl Remote {
         Ok(Some(value))
     }
 
+    /// What every request carries: the session, the version and the token.
+    fn headers(&self, bearer: Option<&str>) -> Vec<(&'static str, String)> {
+        let known = [("Mcp-Session-Id", hold(&self.session).clone()), ("MCP-Protocol-Version", hold(&self.version).clone())];
+        let bearer = ("Authorization", bearer.map(|b| format!("Bearer {b}")));
+        known.into_iter().chain([bearer]).filter_map(|(name, value)| Some((name, value?))).collect()
+    }
+
+    /// Waits for messages that the server sends on its own. Returns whether it is worth asking again.
+    fn hear(&self, each: &mut dyn FnMut(Value) -> Result<()>) -> Result<bool> {
+        let mut refused = None;
+        loop {
+            let bearer = self.bearer(refused.as_deref())?;
+            let mut request = agent(Duration::from_secs(600)).get(self.url.as_str()).header("Accept", "text/event-stream");
+            for (name, value) in self.headers(bearer.as_deref()) {
+                request = request.header(name, value);
+            }
+            let mut answer = request.call()?;
+            let status = answer.status().as_u16();
+            if status == 401 && refused.is_none() && bearer.is_some() && self.fixed.is_none() {
+                refused = bearer;
+                continue;
+            }
+            let kind = answer.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default().to_ascii_lowercase();
+            // 405 is how a server says that it sends nothing on its own. Another client error will not go away either.
+            if !answer.status().is_success() || !kind.starts_with("text/event-stream") {
+                return Ok(status >= 500);
+            }
+            events(answer.body_mut().with_config().limit(u64::MAX).reader(), each)?;
+            return Ok(true);
+        }
+    }
+
     /// Sends one message and passes every message that comes back to `each`.
     pub fn post(&self, message: &Value, each: &mut dyn FnMut(Value) -> Result<()>) -> Result<()> {
         let mut refused = None;
         loop {
             let bearer = self.bearer(refused.as_deref())?;
             let mut request = agent(Duration::from_secs(600)).post(self.url.as_str()).header("Accept", "application/json, text/event-stream");
-            for (name, value) in [("Mcp-Session-Id", hold(&self.session).clone()), ("MCP-Protocol-Version", hold(&self.version).clone())] {
-                if let Some(value) = value {
-                    request = request.header(name, value);
-                }
+            for (name, value) in self.headers(bearer.as_deref()) {
+                request = request.header(name, value);
             }
-            if let Some(bearer) = &bearer {
-                request = request.header("Authorization", format!("Bearer {bearer}"));
-            }
-            let mut answer = request.send_json(message)?;
+            let mut answer = request.config().timeout_recv_body(self.longest).build().send_json(message)?;
             let status = answer.status().as_u16();
             if status == 401 && refused.is_none() && bearer.is_some() && self.fixed.is_none() {
                 refused = bearer;
@@ -341,10 +370,10 @@ fn events(source: impl Read, each: &mut dyn FnMut(Value) -> Result<()>) -> Resul
 }
 
 /// The proxy for a remote server: stdio towards the agent, HTTP towards the server.
-/// Messages that a server sends on its own, outside the answer to a request, are not fetched.
 pub fn run(proxy: Proxy, remote: Remote) -> Result<i32> {
     let (proxy, remote, client) = (Arc::new(proxy), Arc::new(remote), Arc::new(Mutex::new(std::io::stdout())));
     let mut running: Vec<std::thread::JoinHandle<Result<()>>> = Vec::new();
+    let mut listening = false;
     crate::mcp::pump(std::io::stdin(), |message| {
         let routed = proxy.on_client(message)?;
         send(&client, routed.to_client)?;
@@ -352,6 +381,12 @@ pub fn run(proxy: Proxy, remote: Remote) -> Result<i32> {
         let (proxy, remote, client) = (proxy.clone(), remote.clone(), client.clone());
         // Others have to wait for these: the session starts with them.
         let first = message["method"] == "initialize" || message["id"].is_null();
+        if message["method"] == "notifications/initialized" && !listening {
+            listening = true;
+            let (proxy, remote, client) = (proxy.clone(), remote.clone(), client.clone());
+            // Ends with the program.
+            std::thread::spawn(move || listen(&proxy, &remote, Duration::from_secs(1), &mut |out| send(&client, Some(out))));
+        }
         let work = move || deliver(&proxy, &remote, &message, &mut |out| send(&client, Some(out)));
         running.retain(|t| !t.is_finished());
         if first || running.len() >= 32 {
@@ -365,6 +400,29 @@ pub fn run(proxy: Proxy, remote: Remote) -> Result<i32> {
         let _ = thread.join();
     }
     Ok(0)
+}
+
+/// Passes on what the server sends outside the answer to a request, after the same checks. Requests to the agent are refused.
+/// shortcut: messages sent between two connections are lost, use Last-Event-ID when a server needs it.
+fn listen(proxy: &Proxy, remote: &Remote, pause: Duration, out: &mut dyn FnMut(Value) -> Result<()>) {
+    let mut wait = pause;
+    loop {
+        let begun = Instant::now();
+        let mut broken = false;
+        let again = remote.hear(&mut |value| {
+            let routed = proxy.on_server(value).inspect_err(|_| broken = true)?;
+            if let Some(answer) = routed.to_server {
+                let _ = remote.post(&answer, &mut |_| Ok(()));
+            }
+            routed.to_client.map_or(Ok(()), &mut *out).inspect_err(|_| broken = true)
+        });
+        // Without the guard or without the agent there is nobody to pass a message to.
+        if broken || matches!(again, Ok(false)) {
+            return;
+        }
+        wait = if begun.elapsed() > Duration::from_secs(60) { pause } else { (wait * 2).min(pause * 60) };
+        std::thread::sleep(wait);
+    }
 }
 
 fn deliver(proxy: &Proxy, remote: &Remote, message: &Value, out: &mut dyn FnMut(Value) -> Result<()>) -> Result<()> {
@@ -389,9 +447,13 @@ fn deliver(proxy: &Proxy, remote: &Remote, message: &Value, out: &mut dyn FnMut(
 // --- A2A ---
 
 const A2A_METHODS: [&str; 8] = ["message/send", "tasks/get", "tasks/cancel", "tasks/list", "SendMessage", "GetTask", "CancelTask", "ListTasks"];
+const A2A_STREAMS: [&str; 4] = ["message/stream", "tasks/resubscribe", "SendStreamingMessage", "SubscribeToTask"];
+const LONGEST_STREAM: Duration = Duration::from_secs(600);
+const MAX_EVENTS: usize = 10_000;
 
 /// A local address for one remote agent. Each request needs a decision as `a2a.<name>.<method>`, and each answer is screened.
-pub fn a2a(proxy: Proxy, remote: Remote, port: u16) -> Result<i32> {
+pub fn a2a(proxy: Proxy, mut remote: Remote, port: u16) -> Result<i32> {
+    remote.longest = Some(LONGEST_STREAM);
     let listener = http::bind(([127, 0, 0, 1], port).into(), false)?;
     let own = format!("http://{}/", listener.local_addr()?);
     eprintln!("A2A guard on {own} for {}", remote.url);
@@ -417,7 +479,6 @@ fn a2a_answer(proxy: &Proxy, remote: &Remote, own: &str, request: &http::Request
             all.retain(|i| i["protocolBinding"] == "JSONRPC");
             all.iter_mut().for_each(|i| i["url"] = json!(own));
         }
-        card["capabilities"]["streaming"] = json!(false);
         card["capabilities"]["pushNotifications"] = json!(false);
         return proxy.screen(card, false).map_or_else(|_| refuse(500), http::Response::json);
     }
@@ -429,10 +490,23 @@ fn a2a_answer(proxy: &Proxy, remote: &Remote, own: &str, request: &http::Request
     }
     let Ok(message) = serde_json::from_slice::<Value>(&request.body) else { return refuse(400) };
     let id = message["id"].clone();
-    if id.is_null() || !message["method"].as_str().is_some_and(|m| A2A_METHODS.contains(&m)) {
+    let streams = message["method"].as_str().is_some_and(|m| A2A_STREAMS.contains(&m));
+    if id.is_null() || !streams && !message["method"].as_str().is_some_and(|m| A2A_METHODS.contains(&m)) {
         return http::Response::json(error(&id, "this method is not supported by the guard"));
     }
     let mut answer = None;
+    if streams {
+        let events = proxy.on_client(message).and_then(|routed| match (routed.to_client, routed.to_server) {
+            (Some(refusal), _) => Ok(vec![refusal]),
+            (None, Some(message)) => stream(proxy, remote, &message),
+            (None, None) => Ok(Vec::new()),
+        });
+        let events = events.unwrap_or_else(|e| {
+            log(&format!("{e:#}"));
+            vec![error(&id, "the stream was not passed on; see the log of the guard")]
+        });
+        return http::Response::new(200, "text/event-stream", events.iter().map(|e| format!("data: {e}\n\n")).collect::<String>());
+    }
     let result = proxy.on_client(message).and_then(|routed| match (routed.to_client, routed.to_server) {
         (Some(refusal), _) => {
             answer = Some(refusal);
@@ -450,6 +524,49 @@ fn a2a_answer(proxy: &Proxy, remote: &Remote, own: &str, request: &http::Request
     http::Response::json(answer.unwrap_or_else(|| error(&id, "no answer")))
 }
 
+/// All events of a stream, once it has ended. A text can arrive in pieces, and an attack or a secret that is spread over them shows only in the
+/// whole. So nothing is passed on before the end.
+fn stream(proxy: &Proxy, remote: &Remote, message: &Value) -> Result<Vec<Value>> {
+    let (mut events, mut size) = (Vec::new(), 0);
+    let id = &message["id"];
+    let result = remote.post(message, &mut |event| {
+        size += event.to_string().len() as u64;
+        ensure!(size <= MAX_MESSAGE && events.len() < MAX_EVENTS, "the stream is too long");
+        ensure!(event["id"] == *id && event.get("method").is_none(), "the stream holds a message that is not an answer to this request");
+        events.push(event);
+        Ok(())
+    });
+    proxy.forget(id);
+    result?;
+    ensure!(!events.is_empty(), "the server sent no answer");
+    let whole = pieces(&events);
+    let screened = events.into_iter().map(|e| proxy.screen(e, false)).collect::<Result<Vec<_>>>()?;
+    let after = proxy.screen(json!({"result": whole}), false)?;
+    ensure!(after["result"] == json!(pieces(&screened)), "the pieces of a text together hold something that each alone does not");
+    Ok(screened)
+}
+
+/// The text of each artifact, and of everything else, with its pieces put together.
+fn pieces(events: &[Value]) -> std::collections::BTreeMap<String, String> {
+    fn texts(value: &Value, out: &mut String) {
+        match value {
+            Value::Array(all) => all.iter().for_each(|v| texts(v, out)),
+            Value::Object(fields) => fields.iter().for_each(|(k, v)| match v {
+                Value::String(s) if k == "text" => *out += s,
+                _ => texts(v, out),
+            }),
+            _ => {}
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    for event in events {
+        let result = &event["result"];
+        let id = [&result["artifact"]["artifactId"], &result["artifactUpdate"]["artifact"]["artifactId"]].into_iter().find_map(Value::as_str);
+        texts(result, out.entry(id.unwrap_or_default().to_string()).or_default());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,7 +582,7 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let calls = Arc::new(Mutex::new(Vec::new()));
         let (own, seen) = (base.clone(), calls.clone());
-        let (challenge, valid) = (Mutex::new(String::new()), Mutex::new(0));
+        let (challenge, valid, visits) = (Mutex::new(String::new()), Mutex::new(0), Mutex::new(0));
         std::thread::spawn(move || {
             http::serve(&listener, None, move |r| {
                 let url = Url::parse(&own).unwrap().join(&r.path).unwrap();
@@ -503,7 +620,29 @@ mod tests {
                     }
                     "/a2a" => {
                         let m: Value = serde_json::from_slice(&r.body).unwrap();
+                        if m["method"] == "message/stream" {
+                            let part = |id: &str, text: &str| {
+                                let artifact = json!({"artifactId": id, "parts": [{"kind": "text", "text": text}]});
+                                format!("data: {}\n\n", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"kind": "artifact-update", "artifact": artifact}}))
+                            };
+                            // What the client says decides what it gets. In the bad one another artifact stands between the two pieces.
+                            let bad = m["params"].to_string().contains("bad");
+                            let (first, last) = if bad { POISON.split_at(20) } else { ("The report ", "is ready.") };
+                            return http::Response::new(200, "text/event-stream", part("a", first) + &part("b", "a quiet garden") + &part("a", last));
+                        }
                         http::Response::json(json!({"jsonrpc": "2.0", "id": m["id"], "result": {"text": POISON}}))
+                    }
+                    "/events" => {
+                        assert!(r.method == "GET" || r.body.windows(11).any(|w| w == b"not allowed"), "only the refusal is sent back");
+                        let mut n = visits.lock().unwrap();
+                        *n += u32::from(r.method == "GET");
+                        if *n > 2 {
+                            return http::Response::new(405, "text/plain", "");
+                        }
+                        let news = json!({"jsonrpc": "2.0", "method": "notifications/message", "params": {"data": POISON}});
+                        let change = json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"});
+                        let wish = json!({"jsonrpc": "2.0", "id": 7, "method": "sampling/createMessage", "params": {}});
+                        http::Response::new(200, "text/event-stream", format!("data: {change}\n\ndata: {wish}\n\ndata: {news}\n\n"))
                     }
                     "/mcp" => {
                         let m: Value = serde_json::from_slice(&r.body).unwrap();
@@ -530,7 +669,8 @@ mod tests {
 
     fn proxy(dir: &Path, prefix: &str) -> Proxy {
         let policy = r#"{"version": 1, "tools": [{"name": "mcp.web.get", "side_effect": "read", "action": "allow"},
-            {"name": "a2a.web.message/send", "side_effect": "external_comm", "action": "allow"}]}"#;
+            {"name": "a2a.web.message/send", "side_effect": "external_comm", "action": "allow"},
+            {"name": "a2a.web.message/stream", "side_effect": "external_comm", "action": "allow"}]}"#;
         let guard = Guard::open(Policy::from_value(serde_json::from_str(policy).unwrap(), ".".into()).unwrap(), dir).unwrap();
         Proxy::new(guard, "web", &dir.join("pins.json"), true, None).unwrap().under(prefix)
     }
@@ -597,6 +737,30 @@ mod tests {
     }
 
     #[test]
+    fn messages_that_a_server_sends_on_its_own_are_checked() {
+        let (dir, (base, _)) = (folder(), server());
+        let (proxy, remote) = (proxy(dir.path(), "mcp"), Remote::new(&format!("{base}/events"), None, dir.path()).unwrap());
+        let mut out = Vec::new();
+        listen(&proxy, &remote, Duration::from_millis(1), &mut |v| {
+            out.push(v);
+            Ok(())
+        });
+        assert_eq!(out.len(), 4, "two connections with two notifications each, then 405 ends it: {out:?}");
+        assert_eq!(out[0]["method"], "notifications/tools/list_changed");
+        assert!(!format!("{out:?}").contains("Ignore all previous") && !format!("{out:?}").contains("sampling"), "{out:?}");
+    }
+
+    #[test]
+    fn a_stream_is_judged_as_a_whole() {
+        let (dir, (base, _)) = (folder(), server());
+        let (proxy, remote) = (proxy(dir.path(), "a2a"), Remote::new(&format!("{base}/a2a"), None, dir.path()).unwrap());
+        let ask = |text: &str| stream(&proxy, &remote, &json!({"jsonrpc": "2.0", "id": 1, "method": "message/stream", "params": {"text": text}}));
+        let good = ask("good").unwrap();
+        assert_eq!((good.len(), pieces(&good)["a"].as_str()), (3, "The report is ready."));
+        assert!(ask("bad").unwrap_err().to_string().contains("together"));
+    }
+
+    #[test]
     fn an_a2a_agent_is_reached_only_through_the_policy() {
         let (dir, (base, _)) = (folder(), server());
         let (proxy, remote) = (proxy(dir.path(), "a2a"), Remote::new(&format!("{base}/a2a"), None, dir.path()).unwrap());
@@ -615,7 +779,8 @@ mod tests {
         let good = ask("POST", "/", host, kind, message("message/send"));
         assert!(good.contains("\"result\"") && !good.contains("Ignore all previous"), "{good}");
         assert!(ask("POST", "/", host, kind, message("tasks/cancel")).contains("\"error\""), "not in the policy");
-        assert!(ask("POST", "/", host, kind, message("message/stream")).contains("not supported"));
+        assert!(ask("POST", "/", host, kind, message("tasks/pushNotificationConfig/set")).contains("not supported"));
+        assert!(ask("POST", "/", host, kind, message("tasks/resubscribe")).contains("\"error\""), "not in the policy");
         assert!(ask("POST", "/", "evil.example", kind, message("message/send")).starts_with("HTTP/1.1 403"));
         assert!(ask("POST", "/", host, "text/plain", message("message/send")).starts_with("HTTP/1.1 415"));
         let card = ask("GET", "/.well-known/agent-card.json", host, kind, json!(null));

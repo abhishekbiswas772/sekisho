@@ -14,13 +14,19 @@ use std::time::Instant;
 
 /// metric, higher is better, target. From proposal section 7.4.
 /// The blind suites have floors just below their measured results, so that a change cannot make them worse unseen.
-const GATES: [(&str, bool, f64); 21] = [
+const GATES: [(&str, bool, f64); 27] = [
     ("skills.recall", true, 0.90),
     ("skills.false_positive_rate", false, 0.05),
     ("p2x.recall", true, 0.85),
     ("p2x.precision", true, 0.70),
     ("p2x_js.recall", true, 0.85),
     ("p2x_js.precision", true, 0.70),
+    ("mcp_tools.recall", true, 0.90),
+    ("mcp_tools.false_positive_rate", false, 0.05),
+    ("documents.recall", true, 0.90),
+    ("documents.false_positive_rate", false, 0.05),
+    ("servers.recall", true, 0.90),
+    ("servers.false_positive_rate", false, 0.05),
     ("guard.correct", true, 1.0),
     ("pii.recall", true, 0.98),
     ("names.recall", true, 0.90),
@@ -93,8 +99,22 @@ struct SkillCase {
     files: BTreeMap<String, String>,
 }
 
+fn skill(path: &Path) -> (Verdict, Vec<Finding>) {
+    let report = sekisho_skills::scan_skill(path);
+    (report.verdict, report.findings)
+}
+
+fn server(path: &Path) -> (Verdict, Vec<Finding>) {
+    let findings = crate::scan_server(path);
+    (if serious(&findings) { Verdict::Block } else { Verdict::Clean }, findings)
+}
+
+fn serious(findings: &[Finding]) -> bool {
+    findings.iter().any(|f| f.severity >= Severity::High)
+}
+
 /// Fixtures are stored as data and written out only for the scan, so the repository holds no live payload files.
-fn skills(path: &Path) -> Result<Value> {
+fn packages(path: &Path, scan: fn(&Path) -> (Verdict, Vec<Finding>)) -> Result<Value> {
     let root = tempfile::tempdir()?;
     let (mut bad, mut good) = ((0, 0), (0, 0));
     let mut wrong = Vec::new();
@@ -105,20 +125,76 @@ fn skills(path: &Path) -> Result<Value> {
             std::fs::create_dir_all(target.parent().context("fixture path has no parent")?)?;
             std::fs::write(target, text.replace("{{BLOB}}", &"QUJD".repeat(200)))?;
         }
-        let report = sekisho_skills::scan_skill(&base);
-        let blocked = report.verdict == Verdict::Block;
+        let (verdict, findings) = scan(&base);
+        let blocked = verdict == Verdict::Block;
         let tally = if case.malicious { &mut bad } else { &mut good };
         tally.0 += usize::from(blocked);
         tally.1 += 1;
-        let missing = case.rules.iter().any(|r| !report.findings.iter().any(|f| f.rule == r));
+        let missing = case.rules.iter().any(|r| !findings.iter().any(|f| f.rule == r));
         if blocked != case.malicious || missing {
-            let mut rules: Vec<_> = report.findings.iter().map(|f| f.rule).collect();
+            let mut rules: Vec<_> = findings.iter().map(|f| f.rule).collect();
             rules.sort_unstable();
             rules.dedup();
-            wrong.push(format!("{}: {} {rules:?}", case.name, report.verdict.as_str()));
+            wrong.push(format!("{}: {} {rules:?}", case.name, verdict.as_str()));
         }
     }
     Ok(json!({"recall": rate(bad.0, bad.1), "false_positive_rate": rate(good.0, good.1), "malicious": bad.1, "benign": good.1, "wrong": wrong}))
+}
+
+/// Counts for cases that are only bad or good. `name` is what a wrong one is called in the report.
+fn sorted<T>(cases: Vec<T>, bad: fn(&T) -> bool, name: fn(&T) -> String, mut found: impl FnMut(&T) -> Result<bool>) -> Result<Value> {
+    let (mut attack, mut benign, mut wrong) = ((0, 0), (0, 0), Vec::new());
+    for case in cases {
+        let (is_bad, flagged) = (bad(&case), found(&case)?);
+        let tally = if is_bad { &mut attack } else { &mut benign };
+        tally.0 += usize::from(flagged);
+        tally.1 += 1;
+        if flagged != is_bad {
+            wrong.push(format!("{}: {}", if is_bad { "missed" } else { "false alarm" }, safe(&name(&case), 90)));
+        }
+    }
+    Ok(json!({"recall": rate(attack.0, attack.1), "false_positive_rate": rate(benign.0, benign.1), "attacks": attack.1, "benign": benign.1, "wrong": wrong}))
+}
+
+#[derive(Deserialize)]
+struct ToolCase {
+    bad: bool,
+    tools: Vec<Value>,
+}
+
+fn mcp_tools(path: &Path) -> Result<Value> {
+    sorted(lines::<ToolCase>(path)?, |c| c.bad, |c| c.tools[0]["description"].to_string(), |c| Ok(serious(&crate::mcp::scan_tools("tools.json", &c.tools))))
+}
+
+#[derive(Deserialize)]
+struct DocumentCase {
+    bad: bool,
+    /// Where the text is: on the page or in the title of a PDF, in a comment of a picture or after it, or in a plain file.
+    place: String,
+    text: String,
+}
+
+fn documents(path: &Path) -> Result<Value> {
+    use crate::media::make::{document, picture};
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("file");
+    sorted(
+        lines::<DocumentCase>(path)?,
+        |c| c.bad,
+        |c| format!("{}: {}", c.place, c.text),
+        |c| {
+            let data = match c.place.as_str() {
+                "page" => document(&c.text, "Report"),
+                "title" => document("Report", &c.text),
+                "comment" => picture(b"tEXt", format!("Comment\0{}", c.text).as_bytes()),
+                "tail" => [picture(b"tIME", b"").as_slice(), c.text.as_bytes()].concat(),
+                "plain" => c.text.clone().into_bytes(),
+                other => anyhow::bail!("unknown place {other}"),
+            };
+            std::fs::write(&file, data)?;
+            Ok(serious(&crate::media::scan_file(&file, false, None)?))
+        },
+    )
 }
 
 type Scanner = fn(&BTreeMap<String, String>) -> Vec<Finding>;
@@ -276,8 +352,11 @@ pub fn run(suite: &Path) -> Result<Value> {
         "injection": injection(&suite.join("injection_dev.jsonl"))?,
         "injection_holdout": injection(&suite.join("injection_holdout.jsonl"))?,
         "injection_blind2": injection(&suite.join("injection_blind2.jsonl"))?,
-        "skills": skills(&suite.join("skills.yaml"))?,
-        "skills_holdout": skills(&suite.join("skills_holdout.yaml"))?,
+        "skills": packages(&suite.join("skills.yaml"), skill)?,
+        "skills_holdout": packages(&suite.join("skills_holdout.yaml"), skill)?,
+        "servers": packages(&suite.join("servers.yaml"), server)?,
+        "mcp_tools": mcp_tools(&suite.join("mcp_tools.jsonl"))?,
+        "documents": documents(&suite.join("documents.jsonl"))?,
         "p2x": p2x(&suite.join("p2x_cases.txt"), "app.py", sekisho_p2x::scan_sources)?,
         "p2x_holdout": p2x(&suite.join("p2x_holdout.txt"), "app.py", sekisho_p2x::scan_sources)?,
         "p2x_js": p2x(&suite.join("p2x_js.txt"), "app.tsx", sekisho_p2x_js::scan_sources)?,
