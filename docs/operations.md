@@ -94,7 +94,8 @@ sekisho skill try ./skills/pdf-tools -- python3 scripts/run.py
 
 This uses `sandbox-exec` on macOS, which Apple calls deprecated, and `bwrap` on Linux. Without the tool nothing is started. It lowers the damage of a
 careless or simple hostile program. CI attacks it on purpose, through links, `/proc`, nested sandboxes,
-other processes, the terminal and system services, on Ubuntu, Debian, Fedora, Arch, Alpine and macOS. That covers known tricks only. For code you believe to be hostile, use a virtual machine.
+other processes, the terminal and system services, on Ubuntu, Debian, Fedora, Arch, Alpine and macOS. That covers known tricks only. Do not run it as
+root: the program could then read every file of the system. For code you believe to be hostile, use a virtual machine.
 
 ## Documents, pictures and sound
 

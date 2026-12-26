@@ -6,6 +6,8 @@
 - A2A streaming. A stream is passed on when it has ended, so that text spread over several pieces is judged as a whole.
 - The Python package loads signed rule bundles too.
 - macOS sandbox: a program can no longer start jobs through launchd, change preferences, or type into your terminal.
+- Linux sandbox: **a program that ran as root could change kernel settings such as `core_pattern`, and so get out.** These are read-only now. Update if
+  you run `sekisho sandbox`, `proxy --sandbox` or `skill try` as root, for example in a container.
 - The sandbox is attacked on purpose in CI, on Ubuntu, Debian, Fedora, Arch, Alpine and macOS.
 - Six new benchmark gates, for MCP tool definitions, documents and MCP server code.
 - A real classifier model was measured. It finds more attacks and refuses a third of harmless texts; see the [results](docs/benchmarks.md).
