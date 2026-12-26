@@ -131,7 +131,7 @@ fn saved_tools(path: &Path) -> Option<Vec<Value>> {
 }
 
 /// What the proxy checks when it lists tools, before the server is used.
-fn scan_tools(file: &str, tools: &[Value]) -> Vec<Finding> {
+pub fn scan_tools(file: &str, tools: &[Value]) -> Vec<Finding> {
     let (mut out, mut seen) = (Vec::new(), HashSet::new());
     for tool in tools {
         let Some(name) = tool["name"].as_str() else {

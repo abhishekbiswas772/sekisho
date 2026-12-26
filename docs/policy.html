@@ -60,7 +60,9 @@
 <p>The text rules miss attacks that they were not written for. A model on your own machine can look at the same content as well:</p>
 <pre><code class="language-yaml">classifier: {url: &quot;http://127.0.0.1:8790/&quot;, threshold: 0.9}</code></pre>
 <p>Sekisho sends <code>{&quot;texts&quot;: [...]}</code> by POST and expects <code>{&quot;scores&quot;: [...]}</code>, one number from 0 to 1 for each text. At or above the threshold the content is withheld. A low score changes nothing: whatever the rules refuse stays refused. If the classifier gives no usable answer within 10 seconds, the content is withheld too, so keep it running.</p>
-<p>Only a numeric loopback address is accepted, so content does not leave the machine. Texts under 20 characters and your own messages are not sent. Sekisho ships no model. <code>examples/classifier.py</code> serves one from Hugging Face; it was not measured with a real model here.</p>
+<p>Only a numeric loopback address is accepted, so content does not leave the machine. Texts under 20 characters and your own messages are not sent. Sekisho ships no model. This serves one from Hugging Face:</p>
+<pre><code class="language-sh">uv run examples/classifier.py protectai/deberta-v3-base-prompt-injection-v2</code></pre>
+<p><strong>Measure a model before you use it.</strong> This one found more attacks than the rules alone, but it also refused about a third of harmless texts; see the <a href="benchmarks.html#a-local-classifier">results</a>.</p>
 </section>
 </main>
 <footer><div><p>Sekisho is Apache-2.0 licensed. <a href="https://github.com/abhishekbiswas772/sekisho">Source on GitHub</a> · <a href="https://github.com/abhishekbiswas772/sekisho/releases/latest">Releases</a></p></div></footer>

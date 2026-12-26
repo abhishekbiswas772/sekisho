@@ -23,6 +23,12 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
+      - name: One version everywhere
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$(grep -c "^sekisho-.*version = \"$version\"" Cargo.toml)" -eq "$(grep -c '^sekisho-.*path = ' Cargo.toml)" ]
+          [ "$(jq -r .version sdk/typescript/package.json)" = "$version" ]
+          grep -q "^## $version\$" CHANGELOG.md
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: shellcheck --severity=warning examples/demo.sh examples/pre-push packaging/install.sh .github/scripts/*.sh
 

@@ -4,7 +4,7 @@ default-members = ["crates/sekisho"]
 resolver = "3"
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -18,8 +18,8 @@ lto = "thin"
 strip = true
 
 [workspace.dependencies]
-sekisho-core = { path = "crates/sekisho-core" }
-sekisho-guard = { path = "crates/sekisho-guard" }
-sekisho-skills = { path = "crates/sekisho-skills" }
-sekisho-p2x = { path = "crates/sekisho-p2x" }
-sekisho-p2x-js = { path = "crates/sekisho-p2x-js" }
+sekisho-core = { path = "crates/sekisho-core", version = "0.5.0" }
+sekisho-guard = { path = "crates/sekisho-guard", version = "0.5.0" }
+sekisho-skills = { path = "crates/sekisho-skills", version = "0.5.0" }
+sekisho-p2x = { path = "crates/sekisho-p2x", version = "0.5.0" }
+sekisho-p2x-js = { path = "crates/sekisho-p2x-js", version = "0.5.0" }

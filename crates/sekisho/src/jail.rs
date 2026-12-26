@@ -240,11 +240,14 @@ fn seatbelt(command: &[String], home: &Path, own: &Path, read: &[PathBuf], write
         Ok(format!("(subpath \"{text}\")"))
     };
     let all = |paths: &[PathBuf]| paths.iter().map(|p| subpath(p)).collect::<Result<Vec<_>>>().map(|v| v.join(" "));
+    // Not `(target others)`: that leaves out the programs of the same process group, such as the one that started the sandbox.
     // The last rule that matches wins. Programs outside the sandbox could act for this one, so asking them is refused too.
     let profile = format!(
         "(version 1)(allow default)\
          (deny network*)(allow network-outbound (remote ip \"localhost:{port}\"))\
-         (deny appleevent-send)(deny lsopen)(deny process-info* (target others))(deny signal (target others))\
+         (deny job-creation)(deny user-preference-write)(deny file-ioctl (ioctl-command (_IO \"t\" 114)))\
+         (deny appleevent-send)(deny lsopen)(deny process-info*)(allow process-info* (target self) (target same-sandbox))\
+         (deny signal)(allow signal (target self) (target same-sandbox))\
          (deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\") (global-name \"com.apple.pasteboard.1\")\
           (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\") (global-name \"com.apple.tccd\"))\
          (deny file-write*)(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))\
@@ -274,6 +277,10 @@ fn bubblewrap(command: &[String], home: &Path, own: &Path, read: &[PathBuf], wri
     let exe = std::env::current_exe()?.canonicalize()?;
     let mut out = Command::new("bwrap");
     out.args(["--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
+    // bwrap leaves these writable for root, whose writes there change the kernel for the whole machine.
+    for kernel in ["/proc/sys", "/proc/irq", "/proc/bus", "/proc/sysrq-trigger"].into_iter().filter(|p| Path::new(p).exists()) {
+        out.args(["--ro-bind", kernel, kernel]);
+    }
     for hidden in [Path::new("/tmp"), Path::new("/run"), Path::new("/var/tmp"), home] {
         if hidden.is_dir() {
             out.arg("--tmpfs").arg(hidden);

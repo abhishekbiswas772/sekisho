@@ -135,4 +135,11 @@ is withheld. A low score changes nothing: whatever the rules refuse stays refuse
 content is withheld too, so keep it running.
 
 Only a numeric loopback address is accepted, so content does not leave the machine. Texts under 20 characters and your own messages are not sent.
-Sekisho ships no model. `examples/classifier.py` serves one from Hugging Face; it was not measured with a real model here.
+Sekisho ships no model. This serves one from Hugging Face:
+
+```sh
+uv run examples/classifier.py protectai/deberta-v3-base-prompt-injection-v2
+```
+
+**Measure a model before you use it.** This one found more attacks than the rules alone, but it also refused about a third of harmless texts; see the
+[results](benchmarks.md#a-local-classifier).

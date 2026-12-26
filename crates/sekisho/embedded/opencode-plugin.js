@@ -1,0 +1,1 @@
+../../../examples/opencode-plugin.js

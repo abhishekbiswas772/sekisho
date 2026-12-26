@@ -88,7 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {persist-credentials: false}
-      - uses: abhishekbiswas772/sekisho@v0.4.0
+      - uses: abhishekbiswas772/sekisho@v0.5.0
 ```
 
 If the project has agent skills, commit a `sekisho.lock.json` (`sekisho scan skills . --lock sekisho.lock.json`); the check fails without it.
@@ -97,7 +97,7 @@ Require code owner review for `.github/` and `sekisho.lock.json`, or a pull requ
 **Before each push.** If you already have a `pre-push` hook, call this script from it instead:
 
 ```sh
-curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.4.0/examples/pre-push
+curl -fsSLo .git/hooks/pre-push https://raw.githubusercontent.com/abhishekbiswas772/sekisho/v0.5.0/examples/pre-push
 chmod +x .git/hooks/pre-push
 ```
 
@@ -125,7 +125,7 @@ page = guard.call(session, "docs.search", {"q": "refund"}, search)  # raises Den
 With LangChain, the OpenAI Agents SDK or CrewAI, wrap each function first: `guarded(guard, session, "docs.search", search)` from `sekisho.adapters`.
 
 **TypeScript agents.** The [SDK](sdk/typescript/README.md) has the same guard and sinks, and wraps tools of the Vercel AI SDK, LangChain.js and the
-OpenAI Agents SDK. It is not on npm yet.
+OpenAI Agents SDK. It is not on npm yet; the package will be `sekisho-sdk`.
 
 The [developer guide](https://abhishekbiswas772.github.io/sekisho/) covers the MCP proxy, approvals, policies and SARIF.
 

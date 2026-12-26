@@ -31,6 +31,8 @@ fn a_program_has_no_network_no_home_and_no_write_access() {
     assert!(sh("echo x > b", &["--write", "."]).status.success() && dir.path().join("b").exists());
     assert!(sh("echo x > \"$HOME/c\" && echo y > \"$TMPDIR/d\"", &[]).status.success(), "it has a home and a temporary folder of its own");
 
+    assert!(sh("sleep 60 & kill $! && ! wait $!", &[]).status.success(), "it can stop what it started");
+
     let env = String::from_utf8(sh("env", &[]).stdout).unwrap();
     assert!(!env.contains("zebra-7431") && env.contains("HTTPS_PROXY="), "{env}");
     assert!(String::from_utf8(sh("env", &["--env", "SECRET_TOKEN"]).stdout).unwrap().contains("zebra-7431"));

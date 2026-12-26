@@ -8,9 +8,10 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-const POLICY: &str = include_str!("../../sekisho-guard/policies/coding-agent.yaml");
-const WORKFLOW: &str = include_str!("../../../examples/github-workflow.yml");
-const PRE_PUSH: &str = include_str!("../../../examples/pre-push");
+// Links to files elsewhere in the repository: a package holds only what is in the folder of its crate.
+const POLICY: &str = include_str!("../embedded/coding-agent.yaml");
+const WORKFLOW: &str = include_str!("../embedded/github-workflow.yml");
+const PRE_PUSH: &str = include_str!("../embedded/pre-push");
 
 pub fn run(agent: Agent, dry_run: bool) -> Result<i32> {
     let root = Path::new(".");

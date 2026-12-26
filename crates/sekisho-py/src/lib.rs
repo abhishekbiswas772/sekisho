@@ -67,6 +67,7 @@ impl Guard {
     /// policy is a file path or a built-in name; state_dir holds keys, approvals and the audit log.
     #[new]
     fn new(policy: &str, state_dir: &str) -> PyResult<Self> {
+        sekisho_guard::rules::load().map_err(bad)?;
         Ok(Self { inner: sekisho_guard::Guard::open(Policy::load(policy).map_err(bad)?, Path::new(state_dir)).map_err(bad)? })
     }
 
@@ -132,6 +133,7 @@ impl Guard {
 #[pyfunction]
 #[pyo3(signature = (text, channel="tool_result", *, people=false))]
 fn scan<'py>(py: Python<'py>, text: &str, channel: &str, people: bool) -> PyResult<Bound<'py, PyAny>> {
+    sekisho_guard::rules::load().map_err(bad)?;
     let mut signals = sense::scan(text, self::channel(channel)?);
     if people {
         signals.extend(sense::find_people(text));
