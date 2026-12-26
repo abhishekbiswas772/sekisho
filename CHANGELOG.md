@@ -5,7 +5,8 @@
 - Remote MCP servers: messages that a server sends on its own, such as a changed tool list, are fetched and checked.
 - A2A streaming. A stream is passed on when it has ended, so that text spread over several pieces is judged as a whole.
 - The Python package loads signed rule bundles too.
-- macOS sandbox: a program can no longer start jobs through launchd, change preferences, or type into your terminal.
+- macOS sandbox: a program can no longer start jobs through launchd, change preferences, type into
+  your terminal, or stop the programs that were started together with it.
 - Linux sandbox: **a program that ran as root could change kernel settings such as `core_pattern`, and so get out.** These are read-only now. Update if
   you run `sekisho sandbox`, `proxy --sandbox` or `skill try` as root, for example in a container.
 - The sandbox is attacked on purpose in CI, on Ubuntu, Debian, Fedora, Arch, Alpine and macOS.
