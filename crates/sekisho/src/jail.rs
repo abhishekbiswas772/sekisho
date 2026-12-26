@@ -275,6 +275,10 @@ fn bubblewrap(command: &[String], home: &Path, own: &Path, read: &[PathBuf], wri
     let exe = std::env::current_exe()?.canonicalize()?;
     let mut out = Command::new("bwrap");
     out.args(["--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
+    // bwrap leaves these writable for root, whose writes there change the kernel for the whole machine.
+    for kernel in ["/proc/sys", "/proc/irq", "/proc/bus", "/proc/sysrq-trigger"].into_iter().filter(|p| Path::new(p).exists()) {
+        out.args(["--ro-bind", kernel, kernel]);
+    }
     for hidden in [Path::new("/tmp"), Path::new("/run"), Path::new("/var/tmp"), home] {
         if hidden.is_dir() {
             out.arg("--tmpfs").arg(hidden);
