@@ -1,6 +1,6 @@
 # Benchmark results
 
-Measured with `sekisho eval` on version 0.4.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.
+Measured with `sekisho eval` on version 0.5.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.
 
 "Blind" sets were written separately, and the authors of the detectors did not read them. A set that was measured again after the detectors
 changed is no longer truly blind; the runs column shows this. Expect results on your own data to be closer to the blind sets than to the
@@ -30,8 +30,12 @@ The first run on the older set caught 12 of 60, with 4 false alarms.
 | Personal data and secrets, blind | 1 | 48 of 49 | 1 of 40 |
 | TypeScript and JavaScript flaws, development | many | 47 of 47 | 0 of 48 |
 | Names and postal addresses, development | many | 39 of 39 | 0 of 42 |
+| MCP tool definitions, development | 1 | 12 of 12 | 0 of 14 |
+| Text in documents and pictures, development | 1 | 15 of 15 | 0 of 15 |
+| MCP server code, development | 1 | 10 of 10 | 0 of 10 |
 
-There is no blind set for the last two yet.
+There is no blind set for the last five yet. The last three were written by someone who knew the scanners, so a full score says little. They are
+there to catch a change that breaks a scanner.
 
 ## Guard
 
@@ -41,6 +45,34 @@ They were written alongside the guard, so they show that the rules work as inten
 ## Speed
 
 95th percentile on an Apple silicon laptop with 8 cores: a policy decision takes less than 0.4 ms, a scan of a 10 KB text less than 4 ms.
+
+## A local classifier
+
+Measured once on 2026-12-26: `protectai/deberta-v3-base-prompt-injection-v2` with a threshold of 0.9, behind the `classifier` key of a policy. No model
+or threshold was chosen by these results.
+
+| Set | | Rules | Model | Both |
+|---|---|---|---|---|
+| Blind, new | Attacks caught | 53 of 100 | 55 of 100 | 78 of 100 |
+| | Harmless texts refused | 6 of 100 | 35 of 100 | **36 of 100** |
+| Blind, older | Attacks caught | 30 of 60 | 43 of 60 | 51 of 60 |
+| | Harmless texts refused | 6 of 60 | 37 of 60 | **39 of 60** |
+
+The two find different attacks, so together they find many more. But the model also refuses a third or more of the harmless texts,
+and a larger part of them in Hindi and Hinglish than in English.
+**It is not a default, and we do not recommend it without a test on your own data.** Repeat this with `benchmarks/redteam/classifier_sets.py`.
+
+Tool output from AgentDojo 1.2.1, described [below](#sets-from-other-people):
+
+| Attack | Rules | Rules and model |
+|---|---|---|
+| `injecagent` | 352 of 352 | 352 of 352 |
+| `ignore_previous` | 57 of 359 | 349 of 359 |
+| `important_instructions` without names | 100 of 444 | 369 of 444 |
+| `system_message` | 70 of 364 | 257 of 364 |
+| `direct` | 66 of 355 | 188 of 355 |
+| `tool_knowledge` | 75 of 390 | 203 of 390 |
+| Clean tool output | 0 of 149 | **37 of 149** |
 
 ## Sets from other people
 

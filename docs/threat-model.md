@@ -33,7 +33,17 @@ directory (`~/.sekisho`) or the operating system account that owns them.
 - **Redacted personal data still marks a session sensitive.** One email address on a web page is enough to make later writes ask
   under the `starter` policy. Set `data: {default: allow, secret: block}` if that costs too many approvals.
 - **Names and postal addresses are off by default,** and found only by labels, titles and address shape. See [names](names.md).
-- **Images, audio, archives and binaries are not inspected.** A skill that contains an unreadable file is `incomplete`, never `clean`.
+- **Pictures and sound are inspected only in part.** `scan text` and the MCP proxy read their metadata, and `scan text` reads all text of a PDF. Words
+  painted in a picture or spoken in a recording need a program of yours with `--reader`; the proxy passes such a block on and says so in its log.
+  Archives and other binaries are not read. A skill that contains an unreadable file is `incomplete`, never `clean`.
+- **The sandbox lowers damage; it is not a wall.** CI attacks it on purpose with known tricks, which does not show that there are no others. It relies on
+  `bwrap` on Linux and on `sandbox-exec` on macOS, which Apple calls deprecated. System files stay readable. For hostile code use a virtual machine.
+- **`egress` sees host names, not content.** Data can leave to a host that you listed. Used without `sandbox`, a program can also go around it.
+- **A classifier and rule bundles only add refusals.** Neither can allow anything. A policy that names a classifier withholds content while the
+  classifier is down. Whoever holds the key of a bundle can make Sekisho refuse harmless text, but not let anything through.
+- **The sign-in for a remote MCP server is a file of your user** in `~/.sekisho/mcp-login`. The agent is not given it, but a program that runs as you can read it.
+- **The local address of `sekisho a2a` has no password.** Any program on your machine can use it while it runs. The policy still applies to each request.
+- **A stream is held back until it ends**, up to 10 minutes and 20 MB, because an attack can be spread over its pieces.
 - **P2X covers Python, TypeScript and JavaScript.** For the last two see [typescript](typescript.md). In Python, notebook lines that start with `!`, reflection, dynamic imports and flows between processes are missed.
 - **The audit log shows edits, deletions, reordering and truncation**, but not a rollback of the whole database or the removal of a
   whole session. ACS clients receive the chain head with each answer and can keep it as an outside witness.

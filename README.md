@@ -125,7 +125,7 @@ page = guard.call(session, "docs.search", {"q": "refund"}, search)  # raises Den
 With LangChain, the OpenAI Agents SDK or CrewAI, wrap each function first: `guarded(guard, session, "docs.search", search)` from `sekisho.adapters`.
 
 **TypeScript agents.** The [SDK](sdk/typescript/README.md) has the same guard and sinks, and wraps tools of the Vercel AI SDK, LangChain.js and the
-OpenAI Agents SDK. It is not on npm yet.
+OpenAI Agents SDK. It is not on npm yet; the package will be `sekisho-sdk`.
 
 The [developer guide](https://abhishekbiswas772.github.io/sekisho/) covers the MCP proxy, approvals, policies and SARIF.
 

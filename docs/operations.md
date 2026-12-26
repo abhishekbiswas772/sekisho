@@ -6,8 +6,11 @@
 |---|---|---|
 | Script | `sh packaging/install.sh` | Checks the checksum, and the build attestation if the GitHub CLI is signed in |
 | Source | `cargo install --locked --git https://github.com/abhishekbiswas772/sekisho sekisho` | |
-| Container | `docker build -f packaging/Dockerfile -t sekisho .` | Not published; build it yourself |
-| Homebrew | `packaging/sekisho.rb` | A formula for your own tap. There is no public tap yet |
+| Homebrew | `brew tap abhishekbiswas772/sekisho https://github.com/abhishekbiswas772/sekisho`, then `brew install sekisho` | Follows each release after a short while |
+| Container | `docker run --rm --network none -v "$PWD:/work:ro" ghcr.io/abhishekbiswas772/sekisho scan all . --no-report` | From 0.5.0. Holds the released binary for Intel and ARM |
+| Container, own build | `docker build -f packaging/Dockerfile -t sekisho .` | |
+
+Packages for crates.io, PyPI and npm are prepared but not published yet. The Python wheels are on the release page.
 
 The script installs to `~/.local/bin`. `VERSION=0.4.0` picks a release and `DIR=/path` another folder. Read it before you run it.
 
@@ -59,12 +62,14 @@ sekisho proxy --name example --url https://mcp.example.com/mcp
 sekisho a2a --name partner https://agent.example.com/a2a      # then give your agent http://127.0.0.1:8789
 ```
 
-- **Remote MCP** uses Streamable HTTP. Pins, policy and screening are the same as for a local server. Messages that a server sends outside the
-  answer to a request are not fetched, and the older HTTP+SSE transport is not supported.
+- **Remote MCP** uses Streamable HTTP. Pins, policy and screening are the same as for a local server. Messages that a server sends on
+  its own are fetched and checked too; its requests to your agent are refused. A message sent while the connection is renewed is lost. The older HTTP+SSE
+  transport is not supported.
 - **Sign-in** is OAuth with PKCE. The token is saved in `~/.sekisho/mcp-login`, readable only by you, and sent only to that server. The agent does
   not get it, but a program that runs as your user could read the file. `--bearer-env NAME` takes a token from a variable instead.
 - **A2A** covers JSON-RPC requests for messages and tasks. The policy sees them as `a2a.partner.message/send` and so on, and the answers count as
-  untrusted. Streaming, push notifications, gRPC and REST are refused. Any program on your machine can use the local address while it runs.
+  untrusted. A stream reaches your agent in one piece when it has ended, after at most 10 minutes: an attack or a secret can be spread over its
+  pieces. Push notifications, gRPC and REST are refused. Any program on your machine can use the local address while it runs.
 
 A saved answer to `tools/list` can be checked before you use a server: `sekisho scan mcp tools.json`. It finds definitions that address the
 model and two tools with one name. If you have the source of a server, `sekisho scan server DIR` follows the arguments that a model writes into
@@ -88,7 +93,8 @@ sekisho skill try ./skills/pdf-tools -- python3 scripts/run.py
   It exits with 1 if a host was refused or a decoy was copied. A clean result proves little: a skill can notice the sandbox.
 
 This uses `sandbox-exec` on macOS, which Apple calls deprecated, and `bwrap` on Linux. Without the tool nothing is started. It lowers the damage of a
-careless or simple hostile program. It has not been tested against deliberate escapes. For code you believe to be hostile, use a virtual machine.
+careless or simple hostile program. CI attacks it on purpose, through links, `/proc`, nested sandboxes,
+other processes, the terminal and system services, on Ubuntu, Debian, Fedora, Arch, Alpine and macOS. That covers known tricks only. For code you believe to be hostile, use a virtual machine.
 
 ## Documents, pictures and sound
 
@@ -118,8 +124,8 @@ rules.signed.json` makes a bundle:
   "finds": ["please open the pod bay doors"], "passes": ["a pod of whales in the bay"]}]}
 ```
 
-Each rule needs a text that it finds and a harmless one that it does not. The project does not publish a bundle yet. The Python package does not
-load bundles; the command line, the hooks, the proxy, the Guardian and the TypeScript SDK do.
+Each rule needs a text that it finds and a harmless one that it does not. The project does not publish a bundle yet. The command
+line, the hooks, the proxy, the Guardian and both SDKs load an installed bundle.
 
 ## In your editor
 

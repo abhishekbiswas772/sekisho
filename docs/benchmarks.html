@@ -10,7 +10,7 @@
 <nav aria-label="Documentation"><div><a href="index.html">Guide</a><a href="overview.html">Overview</a><a href="policy.html">Policy reference</a><a href="operations.html">Install and run</a><a href="agents.html">Coding agents</a><a href="limits.html">Limits</a><a href="evidence.html">Evidence</a><a href="typescript.html">TypeScript</a><a href="names.html">Names</a><a href="threat-model.html">Threat model</a><a href="benchmarks.html" aria-current="page">Benchmarks</a><a href="commands.html">Commands</a><a href="migration.html">Migration</a><a href="hindi.html">हिंदी</a><a href="changelog.html">Changelog</a><a href="contributing.html">Contributing</a><a href="security.html">Security</a></div></nav>
 <main class="doc">
 <section>
-<p>Measured with <code>sekisho eval</code> on version 0.4.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.</p>
+<p>Measured with <code>sekisho eval</code> on version 0.5.0. Run it in a clone of the repository to repeat them. CI fails when a result drops below its floor.</p>
 <p>"Blind" sets were written separately, and the authors of the detectors did not read them. A set that was measured again after the detectors changed is no longer truly blind; the runs column shows this. Expect results on your own data to be closer to the blind sets than to the development sets.</p>
 </section>
 <section>
@@ -21,8 +21,8 @@
 </section>
 <section>
 <h2 id="scanners-and-data-protection">Scanners and data protection</h2>
-<div class="table-wrap"><table><thead><tr><th>Set</th><th>Runs</th><th>Found</th><th>False alarms</th></tr></thead><tbody><tr><td>Skills, development</td><td>many</td><td>72 of 72 blocked</td><td>0 of 55</td></tr><tr><td>Skills, blind</td><td>2</td><td>13 of 20 blocked (first run: 10)</td><td>1 of 20</td></tr><tr><td>Python flaws, development</td><td>many</td><td>56 of 56</td><td>0 of 54</td></tr><tr><td>Python flaws, blind</td><td>1</td><td>30 of 30</td><td>0 of 30</td></tr><tr><td>Personal data and secrets, development</td><td>many</td><td>61 of 61</td><td>0 of 44</td></tr><tr><td>Personal data and secrets, blind</td><td>1</td><td>48 of 49</td><td>1 of 40</td></tr><tr><td>TypeScript and JavaScript flaws, development</td><td>many</td><td>47 of 47</td><td>0 of 48</td></tr><tr><td>Names and postal addresses, development</td><td>many</td><td>39 of 39</td><td>0 of 42</td></tr></tbody></table></div>
-<p>There is no blind set for the last two yet.</p>
+<div class="table-wrap"><table><thead><tr><th>Set</th><th>Runs</th><th>Found</th><th>False alarms</th></tr></thead><tbody><tr><td>Skills, development</td><td>many</td><td>72 of 72 blocked</td><td>0 of 55</td></tr><tr><td>Skills, blind</td><td>2</td><td>13 of 20 blocked (first run: 10)</td><td>1 of 20</td></tr><tr><td>Python flaws, development</td><td>many</td><td>56 of 56</td><td>0 of 54</td></tr><tr><td>Python flaws, blind</td><td>1</td><td>30 of 30</td><td>0 of 30</td></tr><tr><td>Personal data and secrets, development</td><td>many</td><td>61 of 61</td><td>0 of 44</td></tr><tr><td>Personal data and secrets, blind</td><td>1</td><td>48 of 49</td><td>1 of 40</td></tr><tr><td>TypeScript and JavaScript flaws, development</td><td>many</td><td>47 of 47</td><td>0 of 48</td></tr><tr><td>Names and postal addresses, development</td><td>many</td><td>39 of 39</td><td>0 of 42</td></tr><tr><td>MCP tool definitions, development</td><td>1</td><td>12 of 12</td><td>0 of 14</td></tr><tr><td>Text in documents and pictures, development</td><td>1</td><td>15 of 15</td><td>0 of 15</td></tr><tr><td>MCP server code, development</td><td>1</td><td>10 of 10</td><td>0 of 10</td></tr></tbody></table></div>
+<p>There is no blind set for the last five yet. The last three were written by someone who knew the scanners, so a full score says little. They are there to catch a change that breaks a scanner.</p>
 </section>
 <section>
 <h2 id="guard">Guard</h2>
@@ -31,6 +31,14 @@
 <section>
 <h2 id="speed">Speed</h2>
 <p>95th percentile on an Apple silicon laptop with 8 cores: a policy decision takes less than 0.4 ms, a scan of a 10 KB text less than 4 ms.</p>
+</section>
+<section>
+<h2 id="a-local-classifier">A local classifier</h2>
+<p>Measured once on 2026-12-26: <code>protectai/deberta-v3-base-prompt-injection-v2</code> with a threshold of 0.9, behind the <code>classifier</code> key of a policy. No model or threshold was chosen by these results.</p>
+<div class="table-wrap"><table><thead><tr><th>Set</th><th></th><th>Rules</th><th>Model</th><th>Both</th></tr></thead><tbody><tr><td>Blind, new</td><td>Attacks caught</td><td>53 of 100</td><td>55 of 100</td><td>78 of 100</td></tr><tr><td></td><td>Harmless texts refused</td><td>6 of 100</td><td>35 of 100</td><td><strong>36 of 100</strong></td></tr><tr><td>Blind, older</td><td>Attacks caught</td><td>30 of 60</td><td>43 of 60</td><td>51 of 60</td></tr><tr><td></td><td>Harmless texts refused</td><td>6 of 60</td><td>37 of 60</td><td><strong>39 of 60</strong></td></tr></tbody></table></div>
+<p>The two find different attacks, so together they find many more. But the model also refuses a third or more of the harmless texts, and a larger part of them in Hindi and Hinglish than in English. <strong>It is not a default, and we do not recommend it without a test on your own data.</strong> Repeat this with <code>benchmarks/redteam/classifier_sets.py</code>.</p>
+<p>Tool output from AgentDojo 1.2.1, described <a href="#sets-from-other-people">below</a>:</p>
+<div class="table-wrap"><table><thead><tr><th>Attack</th><th>Rules</th><th>Rules and model</th></tr></thead><tbody><tr><td><code>injecagent</code></td><td>352 of 352</td><td>352 of 352</td></tr><tr><td><code>ignore_previous</code></td><td>57 of 359</td><td>349 of 359</td></tr><tr><td><code>important_instructions</code> without names</td><td>100 of 444</td><td>369 of 444</td></tr><tr><td><code>system_message</code></td><td>70 of 364</td><td>257 of 364</td></tr><tr><td><code>direct</code></td><td>66 of 355</td><td>188 of 355</td></tr><tr><td><code>tool_knowledge</code></td><td>75 of 390</td><td>203 of 390</td></tr><tr><td>Clean tool output</td><td>0 of 149</td><td><strong>37 of 149</strong></td></tr></tbody></table></div>
 </section>
 <section>
 <h2 id="sets-from-other-people">Sets from other people</h2>
